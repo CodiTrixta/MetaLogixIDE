@@ -3,16 +3,13 @@ import { api } from '@renderer/api';
 import { SHARED_KEY, type SizeState } from '@renderer/worktree-total';
 import { SIZE_STALE_MS, type SizeResult, type SizeSnapshot, type SizeTarget } from '@shared/worktree-types';
 import type { OkList } from './useWorktrees';
+import { useWorktreeSizeSession } from './useWorktreeSizeSession';
 
-interface Session { ticket: string; started: boolean }
-
-let ticketCounter = 0;
-const newTicket = (): string => `wt-${Date.now().toString(36)}-${(ticketCounter += 1)}`;
 const keyOf = (t: SizeTarget): string => (t.kind === 'shared' ? SHARED_KEY : t.path);
 const isStale = (s: SizeSnapshot | null): boolean => !s || s.partial || Date.now() - s.countedAt > SIZE_STALE_MS;
 
-function targetsOf(list: OkList, onlyStale: boolean): { target: SizeTarget; saved: SizeSnapshot | null }[] {
-  const all: { target: SizeTarget; saved: SizeSnapshot | null }[] = list.worktrees
+function targetsOf(list: OkList, onlyStale: boolean): Item[] {
+  const all: Item[] = list.worktrees
     .filter((e) => !e.missing && !e.isBare)
     .map((e) => ({ target: { kind: 'worktree', path: e.path }, saved: e.size }));
   all.push({ target: { kind: 'shared' }, saved: list.shared.size });
@@ -25,6 +22,32 @@ function toState(result: SizeResult | undefined, prior: SizeSnapshot | null): Si
   const { bytes, approximate, partial, countedAt } = result;
   return { status: 'done', snapshot: { bytes, approximate, partial, countedAt } };
 }
+
+type Item = { target: SizeTarget; saved: SizeSnapshot | null };
+
+function priorOf(live: SizeState | undefined, saved: SizeSnapshot | null): SizeSnapshot | null {
+  if (!live) return saved;
+  return live.status === 'done' ? live.snapshot : live.prior;
+}
+
+async function countOne(projectId: number, target: SizeTarget, ticket: string, prior: SizeSnapshot | null): Promise<SizeState | null> {
+  try {
+    return toState(await api.invoke('git:worktrees-size', { projectId, target, ticket }), prior);
+  } catch {
+    return { status: 'failed', reason: 'error', prior };
+  }
+}
+
+function savedOf(list: OkList | null, target: SizeTarget): SizeSnapshot | null {
+  if (target.kind === 'shared') return list?.shared.size ?? null;
+  return list?.worktrees.find((e) => e.path === target.path)?.size ?? null;
+}
+
+const patched = (prev: ReadonlyMap<string, SizeState>, key: string, state: SizeState | null): Map<string, SizeState> => {
+  const next = new Map(prev);
+  if (state) next.set(key, state); else next.delete(key);
+  return next;
+};
 
 /**
  * Size counting for the Worktrees section. While `enabled`, one ticket covers the session (project
@@ -40,60 +63,34 @@ export function useWorktreeSizes(projectId: number | null, enabled: boolean, dat
   retry: (target: SizeTarget) => void;
 } {
   const [states, setStates] = useState<ReadonlyMap<string, SizeState>>(new Map());
-  const sessionRef = useRef<Session | null>(null);
   const statesRef = useRef(states);
   statesRef.current = states;
   const dataRef = useRef(data);
   dataRef.current = data;
 
-  useEffect(() => {
-    if (!enabled || projectId == null) return;
-    const session: Session = { ticket: newTicket(), started: false };
-    sessionRef.current = session;
-    return () => {
-      sessionRef.current = null;
-      setStates(new Map());
-      void (async () => { try { await api.invoke('git:worktrees-size-cancel', { ticket: session.ticket }); } catch { /* nothing to cancel */ } })();
-    };
-  }, [enabled, projectId]);
+  const sessionRef = useWorktreeSizeSession(projectId, enabled, setStates);
 
-  const request = useCallback((items: { target: SizeTarget; saved: SizeSnapshot | null }[]) => {
+  const request = useCallback((items: Item[]) => {
     const session = sessionRef.current;
     if (!session || projectId == null) return;
-    const current = (): boolean => sessionRef.current === session;
-    const patch = (key: string, state: SizeState | null): void => {
-      setStates((prev) => { const next = new Map(prev); if (state) next.set(key, state); else next.delete(key); return next; });
-    };
+    const patch = (key: string, state: SizeState | null): void => setStates((prev) => patched(prev, key, state));
     for (const { target, saved } of items) {
       const key = keyOf(target);
-      const live = statesRef.current.get(key);
-      const prior = live?.status === 'done' ? live.snapshot : live ? live.prior : saved;
+      const prior = priorOf(statesRef.current.get(key), saved);
       patch(key, { status: 'counting', prior });
-      void (async () => {
-        let next: SizeState | null;
-        try {
-          next = toState(await api.invoke('git:worktrees-size', { projectId, target, ticket: session.ticket }), prior);
-        } catch {
-          next = { status: 'failed', reason: 'error', prior };
-        }
-        if (current()) patch(key, next);
-      })();
+      void countOne(projectId, target, session.ticket, prior).then((next) => { if (sessionRef.current === session) patch(key, next); });
     }
-  }, [projectId]);
+  }, [projectId, sessionRef]);
 
   useEffect(() => {
     const session = sessionRef.current;
     if (!session || session.started || !data) return;
     session.started = true;
     request(targetsOf(data, true));
-  }, [data, request, enabled, projectId]);
+  }, [data, request, enabled, projectId, sessionRef]);
 
   const requestAll = useCallback((list: OkList) => request(targetsOf(list, false)), [request]);
-  const retry = useCallback((target: SizeTarget) => {
-    const list = dataRef.current;
-    const saved = target.kind === 'shared' ? list?.shared.size ?? null : list?.worktrees.find((e) => e.path === target.path)?.size ?? null;
-    request([{ target, saved }]);
-  }, [request]);
+  const retry = useCallback((target: SizeTarget) => request([{ target, saved: savedOf(dataRef.current, target) }]), [request]);
 
   return { states, requestAll, retry };
 }

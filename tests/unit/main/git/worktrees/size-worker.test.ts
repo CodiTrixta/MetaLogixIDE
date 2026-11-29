@@ -14,12 +14,14 @@ describe('runSizeJob', () => {
     runSizeJob({ root: '/r', exclude: ['/r/n'], platform: 'linux' }, { postMessage: (m) => posted.push(m) }, (opts) => {
       calls.push({ root: opts.root, exclude: [...opts.exclude], platform: opts.platform });
       opts.onProgress?.({ bytes: 10, approximate: false });
+      opts.onNested?.('/r/clone');
       opts.onProgress?.({ bytes: 20, approximate: true });
       return { bytes: 30, approximate: true };
     });
     expect(calls).toEqual([{ root: '/r', exclude: ['/r/n'], platform: 'linux' }]);
     expect(posted).toEqual([
       { type: 'progress', bytes: 10, approximate: false },
+      { type: 'nested', path: '/r/clone' },
       { type: 'progress', bytes: 20, approximate: true },
       { type: 'done', bytes: 30, approximate: true },
     ]);
@@ -30,8 +32,10 @@ describe('runSizeJob', () => {
     temps.push(base);
     mkdirSync(join(base, 'r'));
     writeFileSync(join(base, 'r', 'f'), 'x'.repeat(50));
-    const posted: Array<{ type: string; bytes: number }> = [];
-    runSizeJob({ root: join(base, 'r'), exclude: [], platform: 'win32' }, { postMessage: (m) => posted.push(m as { type: string; bytes: number }) });
+    mkdirSync(join(base, 'r', 'c', '.git'), { recursive: true });
+    const posted: unknown[] = [];
+    runSizeJob({ root: join(base, 'r'), exclude: [], platform: 'win32' }, { postMessage: (m) => posted.push(m) });
+    expect(posted).toContainEqual({ type: 'nested', path: join(base, 'r', 'c') });
     expect(posted.at(-1)).toEqual({ type: 'done', bytes: 50, approximate: true });
   });
 });

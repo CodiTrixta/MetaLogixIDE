@@ -1,7 +1,9 @@
 import type { BlockReason, WorktreeEntry } from '@shared/worktree-types';
 import type { SizeView } from '@renderer/worktree-total';
 import { WORKTREES_COPY as COPY, WORKTREES_TESTIDS as IDS } from '@renderer/worktrees-copy';
+import { WorktreeNote } from './WorktreeNote';
 import { WorktreeSizeCell } from './WorktreeSizeCell';
+import { blockTip, openBlock, removeBlock } from './worktree-block';
 
 interface Props {
   readonly entry: WorktreeEntry;
@@ -11,27 +13,6 @@ interface Props {
   readonly onRetry: () => void;
   readonly onOpen: () => void;
   readonly onRemove: () => void;
-}
-
-const TIPS: Record<BlockReason, string> = {
-  main: COPY.mainTip, locked: COPY.lockedTip, current: COPY.currentTip, busy: COPY.busyTip, missing: COPY.missingTip, bare: COPY.bareTip,
-};
-
-/** The tooltip text for why an action was refused. */
-export const blockTip = (reason: BlockReason): string => TIPS[reason];
-
-function removeBlock(e: WorktreeEntry): BlockReason | null {
-  if (e.isMain) return 'main';
-  if (e.locked) return 'locked';
-  if (e.isCurrent) return 'current';
-  if (e.busy) return 'busy';
-  return e.isBare ? 'bare' : null;
-}
-
-function openBlock(e: WorktreeEntry): BlockReason | null {
-  if (e.isBare) return 'bare';
-  if (e.missing) return 'missing';
-  return e.isCurrent ? 'current' : null;
 }
 
 interface ActionProps { readonly testId: string; readonly label: string; readonly block: BlockReason | null; readonly onClick: () => void; readonly danger?: boolean }
@@ -59,22 +40,34 @@ function badgesOf(entry: WorktreeEntry): string[] {
   return badges;
 }
 
+const stateOf = (e: WorktreeEntry): 'ok' | 'missing' | 'bare' => (e.missing ? 'missing' : e.isBare ? 'bare' : 'ok');
+const whereOf = (e: WorktreeEntry): string => e.branch ?? (e.head ? COPY.detached(e.head.slice(0, 7)) : '');
+
+function Actions({ entry, onOpen, onRemove }: Pick<Props, 'entry' | 'onOpen' | 'onRemove'>): React.JSX.Element | null {
+  if (entry.isBare) return null;
+  return (
+    <>
+      <Action testId={IDS.open} label={COPY.open} block={openBlock(entry)} onClick={onOpen} />
+      <Action testId={IDS.remove} label={COPY.remove} block={removeBlock(entry)} onClick={onRemove} danger />
+    </>
+  );
+}
+
 /**
- * One worktree: folder name (full path as tooltip), badges as text, branch or `detached <hash>`,
- * its size, and the Open and Remove actions. A refused action stays focusable with `aria-disabled`
- * and the reason as its tooltip. Missing and bare worktrees show no size. `data-state` is `ok`,
- * `missing` or `bare`.
+ * One worktree: folder name (full path as a focusable tooltip with hidden text), badges as text,
+ * branch or `detached <hash>`, its size, and the Open and Remove actions. A refused action stays
+ * focusable with `aria-disabled` and the reason as its tooltip. Missing and bare worktrees show no
+ * size, and a bare one has no actions. `data-state` is `ok`, `missing` or `bare`.
  */
 export function WorktreeRow({ entry, size, now, windows, onRetry, onOpen, onRemove }: Props): React.JSX.Element {
-  const state = entry.missing ? 'missing' : entry.isBare ? 'bare' : 'ok';
-  const where = entry.branch ?? (entry.head ? COPY.detached(entry.head.slice(0, 7)) : '');
+  const state = stateOf(entry);
+  const where = whereOf(entry);
   return (
     <div data-testid={IDS.row} data-path={entry.path} data-state={state} className="rounded hover:bg-[--panel-strong]/60 px-1.5 py-1 text-[11px]">
       <div className="flex items-center gap-1.5 min-w-0">
-        <span className="flex-1 truncate font-mono" title={entry.path}>{entry.name}</span>
+        <WorktreeNote note={entry.path} className="flex-1 truncate font-mono">{entry.name}</WorktreeNote>
         {badgesOf(entry).map((b) => <span key={b} className={CHIP}>{b}</span>)}
-        <Action testId={IDS.open} label={COPY.open} block={openBlock(entry)} onClick={onOpen} />
-        <Action testId={IDS.remove} label={COPY.remove} block={removeBlock(entry)} onClick={onRemove} danger />
+        <Actions entry={entry} onOpen={onOpen} onRemove={onRemove} />
       </div>
       <div className="flex items-center gap-2 min-w-0 text-[--text-muted]">
         <span className="flex-1 truncate font-mono" title={where}>{where}</span>

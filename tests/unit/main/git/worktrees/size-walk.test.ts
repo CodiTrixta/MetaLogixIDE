@@ -84,6 +84,33 @@ describe.skipIf(!posix)('walkSize (posix allocation)', () => {
     expect(walkSize({ root, exclude: new Set(), platform: 'linux' }).bytes).toBe(expected);
   });
 
+  it('reports every folder below the top level holding a .git folder or file, at any depth, once each', () => {
+    const root = join(temp(), 'root');
+    mkdirSync(join(root, '.git'), { recursive: true });
+    mkdirSync(join(root, 'vendor', '.git'), { recursive: true });
+    mkdirSync(join(root, 'ignored', 'deep', 'clone'), { recursive: true });
+    writeFileSync(join(root, 'ignored', 'deep', 'clone', '.git'), 'gitdir: /elsewhere\n');
+    mkdirSync(join(root, 'plain', 'sub'), { recursive: true });
+    writeFileSync(join(root, 'plain', 'sub', 'git'), 'x');
+    const nested: string[] = [];
+    walkSize({ root, exclude: new Set(), platform: 'linux', onNested: (p) => nested.push(p) });
+    expect(nested.sort()).toEqual([join(root, 'ignored', 'deep', 'clone'), join(root, 'vendor')]);
+  });
+
+  it('never follows a symlink to a repository and skips excluded worktrees when looking for nested ones', () => {
+    const base = temp();
+    const root = join(base, 'root');
+    mkdirSync(join(base, 'outside', '.git'), { recursive: true });
+    mkdirSync(root);
+    symlinkSync(join(base, 'outside'), join(root, 'link'));
+    const listed = join(root, '.worktrees', 'y');
+    mkdirSync(listed, { recursive: true });
+    writeFileSync(join(listed, '.git'), 'gitdir: /x\n');
+    const nested: string[] = [];
+    walkSize({ root, exclude: new Set([listed]), platform: 'linux', onNested: (p) => nested.push(p) });
+    expect(nested).toEqual([]);
+  });
+
   it.skipIf(isRoot)('skips an unreadable folder and marks the size approximate', () => {
     const root = join(temp(), 'root');
     mkdirSync(join(root, 'locked'), { recursive: true });
@@ -168,5 +195,17 @@ describe('walkSize with an injected fs', () => {
     expect(walkSize({ root: '/r', exclude: new Set(), platform: 'linux', fs })).toEqual({ bytes: 1024, approximate: true });
     const noPerm = { ...fs, opendirSync: (p: string) => (p === '/r/perm' ? fs.opendirSync('/r/gone') : fs.opendirSync(p)) };
     expect(walkSize({ root: '/r', exclude: new Set(), platform: 'linux', fs: noPerm })).toEqual({ bytes: 1024, approximate: false });
+  });
+
+  it('matches .git case-insensitively on Windows only', () => {
+    const st = (dir: boolean) => ({ isDirectory: () => dir, isSymbolicLink: () => false, size: 1n, blocks: 0n, nlink: 1n, dev: 1n, ino: 1n });
+    const tree: Record<string, string[]> = { '/r': ['a'], '/r/a': ['.GIT'] };
+    const fs = {
+      opendirSync: (p: string) => { const names = [...(tree[p] ?? [])]; return { readSync: () => { const n = names.shift(); return n ? { name: n } : null; }, closeSync: () => {} }; },
+      lstatSync: (p: string) => st(p in tree),
+    };
+    const seen = (platform: NodeJS.Platform) => { const n: string[] = []; walkSize({ root: '/r', exclude: new Set(), platform, fs, onNested: (p) => n.push(p) }); return n; };
+    expect(seen('win32')).toEqual([join('/r', 'a')]);
+    expect(seen('linux')).toEqual([]);
   });
 });

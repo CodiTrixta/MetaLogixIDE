@@ -32,10 +32,31 @@ describe('listWorktrees', () => {
     const p = f.projects.upsert(f.rootId, f.main, 'proj');
     const r = await listWorktrees(f.deps, p);
     const sha = git(f.main, 'rev-parse', 'HEAD').trim();
-    expect(byName(r, 'proj')).toEqual({ path: f.main, name: 'proj', head: sha, branch: 'main', isMain: true, isCurrent: true, isBare: false, locked: null, missing: false, busy: false, size: null });
+    expect(byName(r, 'proj')).toEqual({ path: f.main, name: 'proj', head: sha, branch: 'main', isMain: true, isCurrent: true, isBare: false, locked: null, missing: false, busy: false, hasNestedWorktree: false, size: null });
     expect(byName(r, 'feat')).toMatchObject({ path: join(f.base, 'feat'), branch: 'feat', isMain: false, isCurrent: false, locked: null });
     expect(byName(r, 'det')).toMatchObject({ branch: null, head: sha });
     expect(byName(r, 'lk').locked).toEqual({ reason: 'usb' });
+  });
+
+  it('flags a worktree that holds another listed worktree at any depth, not its prefix sibling or the nested one', async () => {
+    const wt2 = join(f.base, 'wt2');
+    addWorktree(f.main, wt2, 'wt2');
+    addWorktree(f.main, join(f.base, 'wt'), 'wt');
+    addWorktree(f.main, join(wt2, '.worktrees', 'deep', 'y'), 'y');
+    const r = await listWorktrees(f.deps, f.projects.upsert(f.rootId, f.main, 'proj'));
+    expect(byName(r, 'wt2').hasNestedWorktree).toBe(true);
+    expect(byName(r, 'proj').hasNestedWorktree).toBe(false);
+    expect(byName(r, 'wt').hasNestedWorktree).toBe(false);
+    expect(byName(r, 'y').hasNestedWorktree).toBe(false);
+  });
+
+  it.runIf(posix)('flags nesting by real path when a worktree is listed through a symlinked parent', async () => {
+    const wt2 = join(f.base, 'wt2');
+    addWorktree(f.main, wt2, 'wt2');
+    symlinkSync(wt2, join(f.base, 'link'));
+    addWorktree(f.main, join(f.base, 'link', 'y'), 'y');
+    const r = await listWorktrees(f.deps, f.projects.upsert(f.rootId, f.main, 'proj'));
+    expect(byName(r, 'wt2').hasNestedWorktree).toBe(true);
   });
 
   it('marks the linked worktree current when viewed from its project, and the same list otherwise', async () => {

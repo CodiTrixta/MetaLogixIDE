@@ -14,7 +14,7 @@ const NOW = 1_800_000_000_000;
 const snap = (bytes: number, over: Partial<SizeSnapshot> = {}): SizeSnapshot => ({ bytes, approximate: false, partial: false, countedAt: NOW - 60_000, ...over });
 const entry = (path: string, over: Partial<WorktreeEntry> = {}): WorktreeEntry => ({
   path, name: path.slice(1), head: 'abc1234', branch: 'b', isMain: false, isCurrent: false, isBare: false,
-  locked: null, missing: false, busy: false, size: snap(1), ...over,
+  locked: null, missing: false, busy: false, hasNestedWorktree: false, size: snap(1), ...over,
 });
 const okList = (worktrees: WorktreeEntry[], shared: SizeSnapshot | null = snap(1)): Extract<WorktreeListResult, { kind: 'ok' }> => ({
   kind: 'ok', worktrees, shared: { path: '/repo/.git', size: shared }, defaultParent: '/repo/.worktrees', hasCommits: true, head: { branch: 'main', sha: 'abc' },
@@ -100,11 +100,19 @@ describe('useWorktrees', () => {
     expect(result.current.view).toEqual(view);
   });
 
-  it('a failed request shows nothing rather than an empty list', async () => {
+  it('a failed request is an error view, not an empty or hidden list', async () => {
     invoke.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useWorktrees(1, true));
     await waitFor(() => expect(result.current.view.kind).not.toBe('loading'));
-    expect(result.current.view).toEqual({ kind: 'hidden' });
+    expect(result.current.view).toEqual({ kind: 'error' });
+  });
+
+  it('a later successful refresh replaces the error view', async () => {
+    invoke.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(okList([entry('/a')]));
+    const { result } = renderHook(() => useWorktrees(1, true));
+    await waitFor(() => expect(result.current.view.kind).toBe('error'));
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.view.kind).toBe('ok');
   });
 });
 

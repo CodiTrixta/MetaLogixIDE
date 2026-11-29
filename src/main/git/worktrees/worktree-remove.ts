@@ -1,17 +1,26 @@
 /**
- * Removing a worktree. The preview reports the metaIDE projects that go with the folder and what
- * would be lost; the remove re-runs every check at confirm time against a fresh list: the main,
- * bare, locked and current worktrees and one with a live metaIDE shell are refused, and loss is
- * recomputed. Git deletes the folder (`git worktree remove`, hooks included); metaIDE never deletes
- * worktree files itself, passes `--force` only for acknowledged file loss, and never deletes a branch.
+ * Removing a worktree. The preview reports the metaIDE projects that go with the folder, what would
+ * be lost, and every worktree or git repository nested inside it; the remove re-runs every check at
+ * confirm time against a fresh list: the main, bare, locked and current worktrees, one with a live
+ * metaIDE shell, and one holding a nested worktree or repository are refused, and loss is recomputed.
+ * Nested repositories come from three sources: the worktree list, `git status` (`??` folder records)
+ * and a search of the whole folder (ignored folders included) run in the size pool. The search runs at
+ * preview and again on the confirm that would run git, so a repository created in between is still
+ * found; a search that hit its time limit needs `acknowledgedUnscanned`. A confirm only goes ahead when
+ * the loss found is no larger than `acknowledgedLoss`. Git deletes the folder (`git worktree remove`,
+ * hooks included); metaIDE never deletes worktree files itself, passes `--force` only when the user
+ * acknowledged file loss and files remain, and never deletes a branch.
  */
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import log from 'electron-log/main';
 import { GitCommandError } from '@main/git/run-git';
 import { parsePorcelainLoss } from '@shared/parse-porcelain-loss';
 import type { Project } from '@shared/types';
 import type { BlockReason, LossSummary, RemovePreview, RemoveResult } from '@shared/worktree-types';
+import type { ScanResult } from './size-pool';
 import { isInside, realPathOf, samePath } from './worktree-paths';
-import { currentOf, findListed, freshListing, gitMessage, isBusy, type Listing, type ResolvedWorktree, type WorktreeDeps } from './worktree-service';
+import { currentOf, findListed, freshListing, gitMessage, isBusy, listedInside, sizeRequest, type Listing, type ResolvedWorktree, type WorktreeDeps } from './worktree-listing';
 
 const STATUS_OPTS = { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 };
 const REF_OPTS = { maxBuffer: 64 * 1024, timeout: 30_000 };
@@ -19,14 +28,23 @@ const REMOVE_TIMEOUT_MS = 300_000;
 
 type ProjectRef = RemovePreview['projects'][number];
 
+/** A listed entry together with the fresh listing it was found in. */
+interface Found { listing: Listing; entry: ResolvedWorktree }
+
+/** What `git status` says removing an entry would lose, and the nested repositories it names (absolute). */
+interface Inspection { loss: LossSummary; nested: string[] }
+
+/** A confirm request: the loss and the unfinished search the user acknowledged. */
+export interface RemoveRequest { path: string; acknowledgedLoss: LossSummary | null; acknowledgedUnscanned: boolean }
+
 /** Every project row, hidden ones included, whose folder is `folder` or inside it, by real path. */
 async function projectsInside(deps: WorktreeDeps, folder: string): Promise<ProjectRef[]> {
   const all = deps.roots.list().flatMap((root) => deps.projects.listByRoot(root.id));
-  const reals = await Promise.all(all.map((p) => realPathOf(p.path)));
-  return all
-    .filter((_, i) => isInside(reals[i]!.path, folder, deps.platform))
-    .sort((a, b) => a.id - b.id)
-    .map((p) => ({ id: p.id, name: p.name, path: p.path }));
+  const rows = await Promise.all(all.map(async (p) => ({ p, real: (await realPathOf(p.path)).path })));
+  return rows
+    .filter((r) => isInside(r.real, folder, deps.platform))
+    .map(({ p }) => ({ id: p.id, name: p.name, path: p.path }))
+    .sort((a, b) => a.id - b.id);
 }
 
 /** True when `sha` is on no local or remote-tracking branch. */
@@ -36,22 +54,50 @@ async function isUnreachable(deps: WorktreeDeps, cwd: string, sha: string): Prom
   return r.stdout.toString('utf8').trim() === '';
 }
 
-/** What removing `entry` would lose: changed and untracked files, and, when detached, commits on no branch. */
-async function computeLoss(deps: WorktreeDeps, entry: ResolvedWorktree): Promise<LossSummary> {
+/** Changed and untracked files, commits on no branch when detached, and nested repositories `git status` reports. */
+async function inspect(deps: WorktreeDeps, entry: ResolvedWorktree): Promise<Inspection> {
   const r = await deps.runGit(entry.path, ['status', '--porcelain=v1', '-z', '-uall'], STATUS_OPTS);
   if (r.status !== 0 || r.tooLarge || r.timedOut) throw new GitCommandError(r, 'status');
-  const files = parsePorcelainLoss(r.stdout.toString('utf8'));
+  const { modified, untracked, nestedRepos } = parsePorcelainLoss(r.stdout.toString('utf8'));
   const unreachableCommits = entry.detached && entry.head !== null && await isUnreachable(deps, entry.path, entry.head);
-  return { ...files, unreachableCommits };
+  return { loss: { modified, untracked, unreachableCommits }, nested: nestedRepos.map((rel) => join(entry.path, rel)) };
 }
 
-/** True when `loss` would lose anything at all. */
-function losesAnything(loss: LossSummary): boolean {
-  return loss.modified + loss.untracked > 0 || loss.unreachableCommits;
+/** Searches the entry's folder for nested repositories through the size pool, under `ticket`. */
+function search(deps: WorktreeDeps, { listing, entry }: Found, ticket: string): Promise<ScanResult> {
+  return deps.pool.scan(sizeRequest(listing, entry.path, 'worktree', ticket, deps.platform));
+}
+
+/** The listed worktrees inside the entry plus `others`, each folder once, sorted. */
+function nestedPaths({ listing, entry }: Found, others: string[], platform: NodeJS.Platform): string[] {
+  const all = [...listedInside(listing, entry.path, platform).map((w) => w.path), ...others];
+  return all.filter((p, i) => all.findIndex((q) => samePath(p, q, platform)) === i).sort();
+}
+
+/** Number of files `loss` would discard. */
+function fileCount(loss: LossSummary): number {
+  return loss.modified + loss.untracked;
+}
+
+/** True when `loss` is no larger than `acknowledged` in any part. */
+function covers(acknowledged: LossSummary, loss: LossSummary): boolean {
+  return loss.modified <= acknowledged.modified && loss.untracked <= acknowledged.untracked
+    && (!loss.unreachableCommits || acknowledged.unreachableCommits);
+}
+
+/**
+ * Whether to pass `--force` for `loss`, or null when the user must confirm it first. Force needs files
+ * left to discard; because `covers` holds, the acknowledged loss then had files too, so a "Remove
+ * anyway" (no files acknowledged) never forces.
+ */
+function forceFor(loss: LossSummary, acknowledged: LossSummary | null): boolean | null {
+  if (fileCount(loss) === 0 && !loss.unreachableCommits) return false;
+  if (!acknowledged || !covers(acknowledged, loss)) return null;
+  return fileCount(loss) > 0;
 }
 
 /** The listed entry `path` names right now, or null when git no longer lists it. */
-async function listedEntry(deps: WorktreeDeps, project: Project, path: string): Promise<{ listing: Listing; entry: ResolvedWorktree } | null> {
+async function listedEntry(deps: WorktreeDeps, project: Project, path: string): Promise<Found | null> {
   const res = await freshListing(deps, project.path);
   if (res.kind !== 'ok') return null;
   const entry = await findListed(res.listing, path, deps.platform);
@@ -59,7 +105,7 @@ async function listedEntry(deps: WorktreeDeps, project: Project, path: string): 
 }
 
 /** Why `entry` may not be removed right now, or null when it may. */
-async function blockReason(deps: WorktreeDeps, listing: Listing, entry: ResolvedWorktree): Promise<BlockReason | null> {
+async function blockReason(deps: WorktreeDeps, { listing, entry }: Found): Promise<BlockReason | null> {
   if (entry.isMain) return 'main';
   if (entry.bare) return 'bare';
   if (entry.locked) return 'locked';
@@ -68,16 +114,19 @@ async function blockReason(deps: WorktreeDeps, listing: Listing, entry: Resolved
   return (await isBusy(deps, entry.path)) ? 'busy' : null;
 }
 
-/** The remove dialog's data for `path`, or `stale` when git no longer lists it. */
-export async function previewRemove(deps: WorktreeDeps, project: Project, path: string): Promise<RemovePreview | { kind: 'stale' }> {
+/** The remove dialog's data for `path`, or `stale` when git no longer lists it; the search runs under `ticket`. */
+export async function previewRemove(deps: WorktreeDeps, project: Project, path: string, ticket: string): Promise<RemovePreview | { kind: 'stale' }> {
   const found = await listedEntry(deps, project, path);
   if (!found) return { kind: 'stale' };
   const { entry } = found;
-  const [projects, loss] = await Promise.all([
+  const onDisk = !entry.missing && !entry.bare;
+  const [projects, inspection, scan] = await Promise.all([
     projectsInside(deps, entry.path),
-    entry.missing || entry.bare ? Promise.resolve(null) : computeLoss(deps, entry),
+    onDisk ? inspect(deps, entry) : null,
+    onDisk ? search(deps, found, ticket) : { complete: true, nested: [] },
   ]);
-  return { missing: entry.missing, projects, loss };
+  const nested = onDisk ? nestedPaths(found, [...(inspection?.nested ?? []), ...scan.nested], deps.platform) : [];
+  return { missing: entry.missing, projects, loss: inspection?.loss ?? null, nested, scanComplete: scan.complete };
 }
 
 /** Runs `git worktree remove` on `entry`, then deletes its projects and saved size; git failures come back as `git-error`. */
@@ -96,14 +145,29 @@ async function runRemove(deps: WorktreeDeps, project: Project, entry: ResolvedWo
   return { kind: 'removed', deletedProjectIds: projects.map((p) => p.id) };
 }
 
+/** The confirm-time checks for a folder on disk; returns the refusal, or how to run git. */
+async function confirmOnDisk(deps: WorktreeDeps, found: Found, req: RemoveRequest): Promise<RemoveResult | { force: boolean }> {
+  const { loss, nested } = await inspect(deps, found.entry);
+  if (nestedPaths(found, nested, deps.platform).length > 0) return { kind: 'blocked', reason: 'nested' };
+  const force = forceFor(loss, req.acknowledgedLoss);
+  if (force === null) return { kind: 'needs-confirm', loss };
+  const scan = await search(deps, found, `worktree-remove:${randomUUID()}`);
+  if (scan.nested.length > 0) return { kind: 'blocked', reason: 'nested' };
+  if (!scan.complete && !req.acknowledgedUnscanned) return { kind: 'needs-scan-confirm' };
+  return { force };
+}
+
 /** Re-checks and removes the worktree at `req.path`; see the module docblock for the rules. */
-export async function removeWorktree(deps: WorktreeDeps, project: Project, req: { path: string; acknowledgeLoss: boolean }): Promise<RemoveResult> {
+export async function removeWorktree(deps: WorktreeDeps, project: Project, req: RemoveRequest): Promise<RemoveResult> {
   const found = await listedEntry(deps, project, req.path);
   if (!found) return { kind: 'stale' };
-  const reason = await blockReason(deps, found.listing, found.entry);
+  const reason = await blockReason(deps, found);
   if (reason) return { kind: 'blocked', reason };
-  const loss = found.entry.missing ? null : await computeLoss(deps, found.entry);
-  if (loss && losesAnything(loss) && !req.acknowledgeLoss) return { kind: 'needs-confirm', loss };
-  const force = req.acknowledgeLoss && loss !== null && loss.modified + loss.untracked > 0;
-  return runRemove(deps, project, found.entry, force);
+  if (found.entry.missing) return runRemove(deps, project, found.entry, false);
+  const checked = await confirmOnDisk(deps, found, req);
+  if ('kind' in checked) {
+    if (checked.kind === 'blocked') log.info('[worktrees] remove refused', { projectId: project.id, reason: checked.reason });
+    return checked;
+  }
+  return runRemove(deps, project, found.entry, checked.force);
 }

@@ -9,8 +9,8 @@ import { basename } from 'node:path';
 import log from 'electron-log/main';
 import type { Project } from '@shared/types';
 import type { BlockReason, OpenResult } from '@shared/worktree-types';
-import { pathKey, realPathKeySync, realPathOf, samePath, toRootForm } from './worktree-paths';
-import { currentOf, findListed, freshListing, type Listing, type ResolvedWorktree, type WorktreeDeps } from './worktree-service';
+import { realPathOf, samePath, toRootForm } from './worktree-paths';
+import { currentOf, findListed, freshListing, type Listing, type ResolvedWorktree, type WorktreeDeps } from './worktree-listing';
 
 /** Why `entry` cannot be opened, or null when it can. */
 function blockReason(listing: Listing, entry: ResolvedWorktree, platform: NodeJS.Platform): BlockReason | null {
@@ -27,6 +27,12 @@ async function storedPath(deps: WorktreeDeps, invoking: Project, real: string): 
   return toRootForm(real, own, deps.platform) ?? toRootForm(real, roots, deps.platform) ?? real;
 }
 
+/** The oldest project, hidden ones included, whose stored path resolves to the real path `real`; paths resolve asynchronously. */
+async function projectAt(deps: WorktreeDeps, real: string): Promise<Project | null> {
+  const rows = await Promise.all(deps.projects.listAll().map(async (p) => ({ p, real: (await realPathOf(p.path)).path })));
+  return rows.find((r) => samePath(r.real, real, deps.platform))?.p ?? null;
+}
+
 /** Opens the listed worktree at `path` as a project; see the module docblock for the rules. */
 export async function openWorktree(deps: WorktreeDeps, project: Project, path: string): Promise<OpenResult> {
   const res = await freshListing(deps, project.path);
@@ -34,7 +40,7 @@ export async function openWorktree(deps: WorktreeDeps, project: Project, path: s
   if (res.kind !== 'ok' || !entry) return { kind: 'stale' };
   const reason = blockReason(res.listing, entry, deps.platform);
   if (reason) return { kind: 'blocked', reason };
-  const existing = deps.projects.findByRealPath(pathKey(entry.path, deps.platform), (p) => realPathKeySync(p, deps.platform));
+  const existing = await projectAt(deps, entry.path);
   if (existing) {
     if (existing.hidden) deps.projects.setHidden(existing.id, false);
     log.info('[worktrees] opened existing project for worktree', { projectId: existing.id });

@@ -13,7 +13,7 @@ const snap = (bytes: number, over: Partial<SizeSnapshot> = {}): SizeSnapshot => 
 const view = (over: Partial<SizeView> = {}): SizeView => ({ snapshot: null, counting: false, failed: false, ...over });
 const entry = (over: Partial<WorktreeEntry> = {}): WorktreeEntry => ({
   path: '/repo/.worktrees/feat-x', name: 'feat-x', head: 'abcdef1234567', branch: 'feature/x', isMain: false, isCurrent: false,
-  isBare: false, locked: null, missing: false, busy: false, size: null, ...over,
+  isBare: false, locked: null, missing: false, busy: false, hasNestedWorktree: false, size: null, ...over,
 });
 
 describe('WorktreeSizeCell', () => {
@@ -76,6 +76,13 @@ describe('WorktreeSizeCell', () => {
     cell(view({ snapshot: snap(10) }), { windows: true });
     expect(screen.getByTestId(ID.size).getAttribute('title')).not.toContain(C.windowsTip);
   });
+  it('the notes are reachable by keyboard: a focusable size carries them as text too', () => {
+    cell(view({ snapshot: snap(1500, { approximate: true, partial: true }) }), { windows: true });
+    const el = screen.getByTestId(ID.size);
+    expect(el.getAttribute('tabindex')).toBe('0');
+    const text = el.textContent ?? '';
+    for (const note of [C.bytesTip(1500), C.partialTip, C.approximateTip, C.windowsTip]) expect(text).toContain(note);
+  });
   it('an exact figure has no approximate tooltip', () => {
     cell(view({ snapshot: snap(10) }));
     expect(screen.getByTestId(ID.size).getAttribute('title')).not.toContain(C.approximateTip);
@@ -92,6 +99,12 @@ describe('WorktreeRow', () => {
     expect(within(r).getByText('feat-x').getAttribute('title')).toBe('/repo/.worktrees/feat-x');
     expect(r.textContent).toContain('feature/x');
     expect(r.getAttribute('data-path')).toBe('/repo/.worktrees/feat-x');
+  });
+  it('the full path is reachable by keyboard, not only by hover', () => {
+    row(entry());
+    const name = screen.getByText('feat-x', { selector: '[title]' });
+    expect(name.getAttribute('tabindex')).toBe('0');
+    expect(name.textContent).toContain('/repo/.worktrees/feat-x');
   });
   it('shows a detached head with its short hash', () => {
     row(entry({ branch: null }));
@@ -148,7 +161,6 @@ describe('WorktreeRow actions', () => {
     ['locked', { locked: { reason: 'r' } }, C.lockedTip],
     ['current', { isCurrent: true }, C.currentTip],
     ['busy', { busy: true }, C.busyTip],
-    ['bare', { isBare: true }, C.bareTip],
   ] as const)('Remove is disabled for %s with its exact tooltip and does nothing', (_n, over, tip) => {
     const onRemove = vi.fn();
     row(entry(over as Partial<WorktreeEntry>), { onRemove });
@@ -173,7 +185,6 @@ describe('WorktreeRow actions', () => {
 
   it.each([
     ['missing', { missing: true }, C.missingTip],
-    ['bare', { isBare: true }, C.bareTip],
     ['current', { isCurrent: true }, C.currentTip],
   ] as const)('Open is disabled for %s with its tooltip and does nothing', (_n, over, tip) => {
     const onOpen = vi.fn();
@@ -182,6 +193,31 @@ describe('WorktreeRow actions', () => {
     expect(openBtn().getAttribute('title')).toBe(tip);
     fireEvent.click(openBtn());
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('a bare row renders no Open or Remove action', () => {
+    row(entry({ isBare: true, branch: null }));
+    expect(screen.queryByTestId(ID.open)).toBeNull();
+    expect(screen.queryByTestId(ID.remove)).toBeNull();
+  });
+
+  it('Remove is disabled with the nested tip when another worktree is inside', () => {
+    const onRemove = vi.fn();
+    row(entry({ hasNestedWorktree: true }), { onRemove });
+    expect(removeBtn().getAttribute('aria-disabled')).toBe('true');
+    expect(removeBtn().getAttribute('title')).toBe(C.nestedTip);
+    fireEvent.click(removeBtn());
+    expect(onRemove).not.toHaveBeenCalled();
+  });
+
+  it('nested comes after main, locked, current and busy in precedence', () => {
+    row(entry({ hasNestedWorktree: true, busy: true }));
+    expect(removeBtn().getAttribute('title')).toBe(C.busyTip);
+  });
+
+  it('Open stays enabled for a nested worktree', () => {
+    row(entry({ hasNestedWorktree: true }));
+    expect(openBtn().getAttribute('aria-disabled')).toBeNull();
   });
 
   it('Open stays enabled for main, locked and busy worktrees', () => {

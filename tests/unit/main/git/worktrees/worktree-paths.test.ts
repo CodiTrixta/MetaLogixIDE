@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isInside, nativeGitPath, pathKey, realPathKeySync, realPathOf, samePath, toRootForm } from '@main/git/worktrees/worktree-paths';
+import { isInside, nativeGitPath, realPathOf, samePath, toRootForm } from '@main/git/worktrees/worktree-paths';
 
 const posix = process.platform !== 'win32';
 const temps: string[] = [];
@@ -109,16 +109,3 @@ describe('toRootForm', () => {
   });
 });
 
-describe('pathKey and realPathKeySync', () => {
-  it('folds case only on win32', () => {
-    expect(pathKey('C:\\Repo', 'win32')).toBe('c:\\repo');
-    expect(pathKey('/Repo', 'linux')).toBe('/Repo');
-  });
-  it.skipIf(!posix)('resolves a symlink to the real key, and keeps a missing path lexical', () => {
-    const base = temp();
-    mkdirSync(join(base, 'real'));
-    symlinkSync(join(base, 'real'), join(base, 'link'));
-    expect(realPathKeySync(join(base, 'link'), 'linux')).toBe(join(base, 'real'));
-    expect(realPathKeySync(join(base, 'nope', '..', 'gone'), 'linux')).toBe(join(base, 'gone'));
-  });
-});

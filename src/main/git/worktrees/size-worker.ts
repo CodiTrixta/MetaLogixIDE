@@ -1,6 +1,7 @@
 /**
  * Worker-thread entry for one size count. It walks the folder named in `workerData`, posts
- * `{type:'progress'}` about every 250 ms and one `{type:'done'}` at the end, then exits. Loaded only
+ * `{type:'progress'}` about every 250 ms, one `{type:'nested', path}` for each nested repository it
+ * finds, and one `{type:'done'}` at the end, then exits. Loaded only
  * through `create-size-worker.ts`; the start-up guard ignores any `workerData` that is not a size job,
  * so importing this module on another thread does nothing.
  */
@@ -19,13 +20,14 @@ export function isSizeJobData(data: unknown): data is SizeJobData {
     && Array.isArray(exclude) && exclude.every((p) => typeof p === 'string');
 }
 
-/** Counts `data.root`, posting progress and the final figure to `port`. `walk` is injectable for tests. */
+/** Counts `data.root`, posting progress, nested repositories and the final figure to `port`. `walk` is injectable for tests. */
 export function runSizeJob(data: SizeJobData, port: SizePort, walk: typeof walkSize = walkSize): void {
   const result = walk({
     root: data.root,
     exclude: new Set(data.exclude),
     platform: data.platform,
     onProgress: (p) => port.postMessage({ type: 'progress', ...p }),
+    onNested: (path) => port.postMessage({ type: 'nested', path }),
   });
   port.postMessage({ type: 'done', ...result });
 }

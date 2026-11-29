@@ -14,7 +14,7 @@ import type { CreateInvalidReason, CreateResult, CreateWorktreeRequest } from '@
 import { probeHead } from './git-probe';
 import { ensureWorktreesExcluded } from './info-exclude';
 import { isInside } from './worktree-paths';
-import { freshListing, gitMessage, type Listing, type WorktreeDeps } from './worktree-service';
+import { freshListing, gitMessage, type Listing, type WorktreeDeps } from './worktree-listing';
 
 const CREATE_TIMEOUT_MS = 300_000;
 const PROBE = { maxBuffer: 64 * 1024, timeout: 5000 };

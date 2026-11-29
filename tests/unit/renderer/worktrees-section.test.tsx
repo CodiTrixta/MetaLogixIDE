@@ -16,7 +16,7 @@ import { toast } from '@renderer/hooks/useToasts';
 const snap = (bytes: number, over: Partial<SizeSnapshot> = {}): SizeSnapshot => ({ bytes, approximate: false, partial: false, countedAt: Date.now() - 60_000, ...over });
 const entry = (path: string, over: Partial<WorktreeEntry> = {}): WorktreeEntry => ({
   path, name: path.split('/').pop() ?? path, head: 'abc1234', branch: path.split('/').pop() ?? null, isMain: false, isCurrent: false,
-  isBare: false, locked: null, missing: false, busy: false, size: snap(1000), ...over,
+  isBare: false, locked: null, missing: false, busy: false, hasNestedWorktree: false, size: snap(1000), ...over,
 });
 const okList = (worktrees: WorktreeEntry[], over: Partial<Extract<WorktreeListResult, { kind: 'ok' }>> = {}): WorktreeListResult => ({
   kind: 'ok', worktrees, shared: { path: '/repo/.git', size: snap(4000) }, defaultParent: '/repo/.worktrees', hasCommits: true, head: { branch: 'main', sha: 'abc' }, ...over,
@@ -102,6 +102,33 @@ describe('WorktreesSection', () => {
     mount();
     await expand();
     expect(screen.getByTestId(ID.total).textContent).toBe(C.total(C.atLeast('4 KB')));
+  });
+
+  it('marks the total approximate, with its note reachable, when a part is approximate', async () => {
+    route(okList([entry('/repo', { isMain: true, size: snap(1000, { approximate: true }) })]));
+    mount();
+    await expand();
+    const total = screen.getByTestId(ID.total);
+    expect(total.textContent).toContain(C.approximateTotalTip);
+    expect(total.querySelector('[tabindex="0"]')?.getAttribute('title')).toBe(C.approximateTotalTip);
+  });
+
+  it('does not mark the total approximate when every part is exact', async () => {
+    mount();
+    await expand();
+    expect(screen.getByTestId(ID.total).textContent).not.toContain(C.approximateTotalTip);
+  });
+
+  it('a failed list request shows the list-failed text with Refresh, which lists again', async () => {
+    invoke.mockImplementation((channel: string) => channel === 'git:worktrees-list' ? Promise.reject(new Error('boom')) : Promise.resolve({ cancelled: 0 }));
+    mount();
+    fireEvent.click(screen.getByTestId(ID.toggle));
+    expect((await screen.findByTestId(ID.message)).textContent).toBe(C.listFailed);
+    expect(screen.queryByTestId(ID.row)).toBeNull();
+    route();
+    fireEvent.click(screen.getByTestId(ID.refresh));
+    expect((await screen.findAllByTestId(ID.row)).length).toBe(3);
+    expect(screen.queryByTestId(ID.message)).toBeNull();
   });
 
   it('sort by size toggles largest-first and back', async () => {
@@ -200,7 +227,7 @@ describe('WorktreesSection remove', () => {
   function routeRemove(result: unknown) {
     invoke.mockImplementation((channel: string) => {
       if (channel === 'git:worktrees-list') return Promise.resolve(LIST);
-      if (channel === 'git:worktrees-remove-preview') return Promise.resolve({ missing: false, projects: [], loss: null });
+      if (channel === 'git:worktrees-remove-preview') return Promise.resolve({ missing: false, projects: [], loss: null, nested: [], scanComplete: true });
       if (channel === 'git:worktrees-remove') return Promise.resolve(result);
       return Promise.resolve({ status: 'ok', ...snap(7), countedAt: Date.now() });
     });
@@ -215,12 +242,40 @@ describe('WorktreesSection remove', () => {
     routeRemove({ kind: 'removed', deletedProjectIds: [] });
     await startRemove();
     expect(screen.getByRole('dialog').textContent).toContain(C.removeBody('/repo/.worktrees/small', '50 KB'));
-    expect(invoke).toHaveBeenCalledWith('git:worktrees-remove-preview', { projectId: 1, path: '/repo/.worktrees/small' });
+    expect(invoke).toHaveBeenCalledWith('git:worktrees-remove-preview', { projectId: 1, path: '/repo/.worktrees/small', ticket: expect.any(String) });
     cleanup();
     mount();
     await screen.findAllByTestId(ID.row);
     fireEvent.click(within(rowOf('/repo')).getByTestId(ID.remove));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('the remove dialog says the size is not known while that row is counting', async () => {
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'git:worktrees-list') return Promise.resolve(okList([entry('/repo', { isMain: true }), entry('/repo/.worktrees/small', { size: snap(50_000, { partial: true }) })]));
+      if (channel === 'git:worktrees-size') return new Promise(() => {});
+      if (channel === 'git:worktrees-remove-preview') return Promise.resolve({ missing: false, projects: [], loss: null, nested: [], scanComplete: true });
+      return Promise.resolve({ cancelled: 0 });
+    });
+    await startRemove();
+    const text = screen.getByRole('dialog').textContent ?? '';
+    expect(text).toContain(C.sizeNotKnown);
+    expect(text).not.toContain('50 KB');
+  });
+  it('the remove dialog says the size is not known after a failed count, not the prior figure', async () => {
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'git:worktrees-list') return Promise.resolve(okList([entry('/repo', { isMain: true }), entry('/repo/.worktrees/small', { size: snap(50_000, { partial: true }) })]));
+      if (channel === 'git:worktrees-size') return Promise.resolve({ status: 'failed', reason: 'error' });
+      if (channel === 'git:worktrees-remove-preview') return Promise.resolve({ missing: false, projects: [], loss: null, nested: [], scanComplete: true });
+      return Promise.resolve({ cancelled: 0 });
+    });
+    mount();
+    await expand();
+    await waitFor(() => expect(within(rowOf('/repo/.worktrees/small')).getByTestId(ID.size).textContent).toContain(C.unavailable));
+    fireEvent.click(within(rowOf('/repo/.worktrees/small')).getByTestId(ID.remove));
+    await screen.findByTestId(ID.removeConfirm);
+    const text = screen.getByRole('dialog').textContent ?? '';
+    expect(text).toContain(C.sizeNotKnown);
+    expect(text).not.toContain('50 KB');
   });
   it('after a removal refreshes the list and recounts every size', async () => {
     routeRemove({ kind: 'removed', deletedProjectIds: [] });

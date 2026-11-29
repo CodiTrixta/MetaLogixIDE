@@ -7,10 +7,10 @@
 import type { Handler } from '@main/ipc/register';
 import type { Services } from '@main/services';
 import type { Project } from '@shared/types';
-import type { CreateWorktreeRequest, SizeTarget } from '@shared/worktree-types';
+import type { CreateWorktreeRequest, LossSummary, SizeTarget } from '@shared/worktree-types';
 import { createWorktree } from './worktree-create';
 import { openWorktree } from './worktree-open';
-import { previewRemove, removeWorktree } from './worktree-remove';
+import { previewRemove, removeWorktree, type RemoveRequest } from './worktree-remove';
 import { listBranches, listWorktrees, requestSize } from './worktree-service';
 
 type WorktreeChannel =
@@ -62,6 +62,27 @@ function createRequestOf(req: unknown, projectId: number): CreateWorktreeRequest
   return { projectId, branch: { mode: branch.mode, name: branch.name }, path: pathOf(req) };
 }
 
+/** True for a count a loss summary can hold: a non-negative safe integer. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** `value` as the loss the user acknowledged, or null; throws on anything that is neither. */
+function acknowledgedLossOf(value: unknown): LossSummary | null {
+  if (value === null) return null;
+  if (isRecord(value) && isCount(value.modified) && isCount(value.untracked) && typeof value.unreachableCommits === 'boolean') {
+    return { modified: value.modified, untracked: value.untracked, unreachableCommits: value.unreachableCommits };
+  }
+  throw new Error('acknowledgedLoss must be null or { modified, untracked, unreachableCommits }');
+}
+
+/** `req` as a remove request; throws on a malformed path or acknowledgement. */
+function removeRequestOf(req: unknown): RemoveRequest {
+  const path = pathOf(req);
+  if (!isRecord(req) || typeof req.acknowledgedUnscanned !== 'boolean') throw new Error('acknowledgedUnscanned must be a boolean');
+  return { path, acknowledgedLoss: acknowledgedLossOf(req.acknowledgedLoss), acknowledgedUnscanned: req.acknowledgedUnscanned };
+}
+
 /** IPC handlers for worktree listing, sizes, remove, open and create. */
 export const worktreeHandlers: { [C in WorktreeChannel]: Handler<C> } = {
   'git:worktrees-list': async (s, req) => listWorktrees(s.worktrees, projectOf(s, req)),
@@ -73,11 +94,11 @@ export const worktreeHandlers: { [C in WorktreeChannel]: Handler<C> } = {
   'git:worktrees-size-cancel': async (s, req) => ({ cancelled: s.worktrees.pool.cancel(ticketOf(req)) }),
   'git:worktrees-remove-preview': async (s, req) => {
     const project = projectOf(s, req);
-    return previewRemove(s.worktrees, project, pathOf(req));
+    return previewRemove(s.worktrees, project, pathOf(req), ticketOf(req));
   },
   'git:worktrees-remove': async (s, req) => {
     const project = projectOf(s, req);
-    return removeWorktree(s.worktrees, project, { path: pathOf(req), acknowledgeLoss: isRecord(req) && req.acknowledgeLoss === true });
+    return removeWorktree(s.worktrees, project, removeRequestOf(req));
   },
   'git:worktrees-open': async (s, req) => {
     const project = projectOf(s, req);

@@ -21,6 +21,8 @@ export interface WorktreeEntry {
   locked: { reason: string | null } | null;
   missing: boolean;
   busy: boolean;
+  /** Another listed worktree sits inside this one's folder, so it cannot be removed. */
+  hasNestedWorktree: boolean;
   size: SizeSnapshot | null;
 }
 
@@ -56,19 +58,27 @@ export interface BranchOption { name: string; checkedOutAt: string | null }
 /** What removing a worktree would lose. */
 export interface LossSummary { modified: number; untracked: number; unreachableCommits: boolean }
 
-/** Shown before removal: the metaIDE projects that go with it, and any loss. */
-export interface RemovePreview { missing: boolean; projects: { id: number; name: string; path: string }[]; loss: LossSummary | null }
+/**
+ * Shown before removal: the metaIDE projects that go with it, and any loss. `nested` lists worktrees and
+ * git repositories inside the folder, including ones under ignored folders; when it is not empty the remove
+ * is refused with reason `nested`. `scanComplete` is false when the search for nested repositories hit its
+ * time limit; the remove then needs `acknowledgedUnscanned`.
+ */
+export interface RemovePreview { missing: boolean; projects: { id: number; name: string; path: string }[]; loss: LossSummary | null; nested: string[]; scanComplete: boolean }
 
-/** Why an action on a worktree is not allowed. */
-export type BlockReason = 'main' | 'locked' | 'current' | 'busy' | 'bare' | 'missing';
+/** Why an action on a worktree is not allowed. `nested`: another worktree or git repository sits inside its folder, so removing it would delete that too. */
+export type BlockReason = 'main' | 'locked' | 'current' | 'busy' | 'bare' | 'missing' | 'nested';
 
+/** Outcome of a remove. `needs-confirm` carries the loss the user must confirm before it goes ahead. */
 export type RemoveResult =
   | { kind: 'removed'; deletedProjectIds: number[] }
   | { kind: 'needs-confirm'; loss: LossSummary }
+  | { kind: 'needs-scan-confirm' }
   | { kind: 'blocked'; reason: BlockReason }
   | { kind: 'stale' }
   | { kind: 'git-error'; message: string };
 
+/** Outcome of opening a worktree as a project. `created` is false when an existing project was reused. */
 export type OpenResult =
   | { kind: 'opened'; project: Project; created: boolean }
   | { kind: 'blocked'; reason: BlockReason }
@@ -77,8 +87,10 @@ export type OpenResult =
 /** Why main refused a create before running git. Branch-name reasons come from `validateBranchName`. */
 export type CreateInvalidReason = BranchNameReason | 'path-invalid' | 'no-commits' | 'branch-not-local';
 
+/** A new worktree at `path` (absolute), on a new branch from the project's current commit or on a free local branch. */
 export interface CreateWorktreeRequest { projectId: number; branch: { mode: 'new' | 'existing'; name: string }; path: string }
 
+/** Outcome of a create. `invalid` is refused before git runs; `git-error` carries git's message without `fatal: `. */
 export type CreateResult =
   | { kind: 'created'; path: string }
   | { kind: 'invalid'; reason: CreateInvalidReason }

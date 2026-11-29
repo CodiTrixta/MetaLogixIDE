@@ -29,6 +29,11 @@ export const WORKTREES_COPY = {
   partialTip: 'Counting stopped at the 60-second limit. The real size is larger.',
   approximateTip: 'Some folders could not be read, so this size may be low.',
   windowsTip: 'On Windows this is the sum of file sizes.',
+  approximateTotalTip: 'Some sizes in this total are approximate.',
+  /** Shown in the remove dialog when the worktree's status could not be read (for example it took too long). */
+  previewFailed: 'Could not check this worktree for changes, so it was not removed. Try again.',
+  /** Shown in the expanded section when the list could not be read. */
+  listFailed: 'Could not read the worktree list.',
   bytesTip: (n: number) => `${n.toLocaleString('en-US')} bytes`,
   age: {
     justNow: 'just now',
@@ -50,6 +55,7 @@ export const WORKTREES_COPY = {
   currentTip: 'This is the current project.',
   busyTip: 'A shell or agent that metaIDE started is running in this worktree. Stop it first.',
   missingTip: 'This worktree folder is missing.',
+  nestedTip: 'Another worktree or git repository is inside this folder. Remove or move it first.',
   bareTip: 'This is the bare repository.',
   noCommitsTip: 'This repository has no commits yet.',
 
@@ -68,6 +74,10 @@ export const WORKTREES_COPY = {
   lossFiles: (modified: number, untracked: number) => `${modified} modified, ${untracked} untracked files will be lost`,
   lossUnreachable: 'Commits that are not on any branch will become unreachable.',
   forceConfirm: 'Discard changes and remove',
+  scanning: 'Checking for git repositories inside this folder…',
+  unscannedTitle: 'Could not finish checking this folder',
+  unscannedBody: 'The check for git repositories inside this folder stopped at the 60-second limit. Removing it could delete a repository that is inside.',
+  unscannedConfirm: 'Remove without checking',
   unreachableConfirm: 'Remove anyway',
 
   // Errors
@@ -140,4 +150,6 @@ export const WORKTREES_TESTIDS = {
   removeConfirm: 'worktree-remove-confirm',
   lossStep: 'worktree-loss-step',
   removeForce: 'worktree-remove-force',
+  unscannedStep: 'worktree-unscanned-step',
+  unscannedConfirm: 'worktree-unscanned-confirm',
 } as const;

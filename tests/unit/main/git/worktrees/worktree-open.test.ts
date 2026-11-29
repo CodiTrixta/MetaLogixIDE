@@ -6,6 +6,14 @@ import { discoverProjects } from '@main/domain/discovery';
 import { git, stubGitEnv } from '../temp-repo';
 import { addWorktree, fixture, type Fixture } from './fixture';
 
+const syncRealpath = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const native = (p: string) => { syncRealpath.calls++; return real.realpathSync.native(p); };
+  const realpathSync = Object.assign((p: string) => { syncRealpath.calls++; return real.realpathSync(p); }, { native });
+  return { ...real, realpathSync, default: { ...real, realpathSync } };
+});
+
 const posix = process.platform !== 'win32';
 let f: Fixture;
 beforeEach(() => { stubGitEnv(); f = fixture(); });
@@ -23,6 +31,17 @@ describe('openWorktree', () => {
     const r = await openWorktree(f.deps, f.projects.upsert(f.rootId, f.main, 'proj'), wt);
     expect(r).toMatchObject({ kind: 'opened', created: false, project: { id: existing.id, path: wt } });
     expect(allRows(f)).toHaveLength(before);
+  });
+
+  it('matches stored projects by real path without a blocking realpath call per row', async () => {
+    const wt = join(f.base, 'wt');
+    addWorktree(f.main, wt, 'wt');
+    for (const name of ['a', 'b', 'c']) f.projects.upsert(f.rootId, join(f.base, name), name);
+    const existing = f.projects.upsert(f.rootId, join(f.base, 'x', '..', 'wt'), 'wt');
+    const invoking = f.projects.upsert(f.rootId, f.main, 'proj');
+    syncRealpath.calls = 0;
+    expect(await openWorktree(f.deps, invoking, wt)).toMatchObject({ kind: 'opened', created: false, project: { id: existing.id } });
+    expect(syncRealpath.calls).toBe(0);
   });
 
   it('unhides a hidden project at the worktree', async () => {

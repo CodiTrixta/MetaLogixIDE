@@ -112,6 +112,35 @@ describe('CreateWorktreeDialog', () => {
     expect(onCreated).toHaveBeenCalled();
   });
 
+  it.each([
+    ['blocked', { kind: 'blocked', reason: 'missing' }, C.missingTip],
+    ['stale', { kind: 'stale' }, C.stale],
+  ] as const)('with Open as project ticked, a %s open result toasts and opens nothing', async (_n, result, text) => {
+    route(undefined, BRANCHES, result);
+    const { onOpenProject, onClose } = open();
+    fireEvent.click(input(ID.openAfter));
+    type(ID.branchInput, 'x');
+    submit();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(text, expect.objectContaining({ kind: 'warning' })));
+    expect(onOpenProject).not.toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it.each([
+    ['path-invalid', C.createInvalid['path-invalid']],
+    ['no-commits', C.createInvalid['no-commits']],
+    ['branch-not-local', C.createInvalid['branch-not-local']],
+    ['trailing', C.branchInvalid.trailing],
+    ['at-brace', C.branchInvalid['at-brace']],
+  ] as const)('an invalid reply %s shows its own text and stays open', async (reason, text) => {
+    route({ kind: 'invalid', reason });
+    const { onClose } = open();
+    type(ID.branchInput, 'x');
+    submit();
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('Existing mode lists only branches not checked out elsewhere and uses the choice', async () => {
     open();
     fireEvent.click(input(ID.modeExisting));

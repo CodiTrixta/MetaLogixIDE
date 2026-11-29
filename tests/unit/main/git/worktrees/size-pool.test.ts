@@ -9,6 +9,7 @@ class FakeWorker extends EventEmitter implements WorkerLike {
   constructor(readonly data: SizeJobData) { super(); }
   terminate = vi.fn(async () => { this.terminated = true; return 1; });
   progress(bytes: number, approximate = false): void { this.emit('message', { type: 'progress', bytes, approximate }); }
+  nested(path: unknown): void { this.emit('message', { type: 'nested', path }); }
   done(bytes: number, approximate = false): void { this.emit('message', { type: 'done', bytes, approximate }); this.emit('exit', 0); }
 }
 
@@ -210,5 +211,64 @@ describe('SizePool', () => {
     vi.advanceTimersByTime(30_000);
     workers[1]!.done(20);
     expect((await later).status).toBe('ok');
+  });
+});
+
+describe('SizePool.scan', () => {
+  it('resolves complete with every nested repository the walk reported, once each, and saves the size', async () => {
+    const p = pool();
+    const r = p.scan(req('/r/a'));
+    workers[0]!.nested('/r/a/clone');
+    workers[0]!.nested('/r/a/ign/c2');
+    workers[0]!.nested('/r/a/clone');
+    workers[0]!.done(10);
+    expect(await r).toEqual({ complete: true, nested: ['/r/a/clone', '/r/a/ign/c2'] });
+    expect(saved.map((s) => s.snap.bytes)).toEqual([10]);
+  });
+
+  it('is incomplete at the time limit and keeps what it found so far', async () => {
+    const p = pool();
+    const r = p.scan(req('/r/a'));
+    workers[0]!.progress(5);
+    workers[0]!.nested('/r/a/clone');
+    vi.advanceTimersByTime(60_000);
+    expect(await r).toEqual({ complete: false, nested: ['/r/a/clone'] });
+  });
+
+  it('joins a running count of the same folder and sees what it found before joining', async () => {
+    const p = pool();
+    const count = p.count(req('/r/a', 'size'));
+    workers[0]!.nested('/r/a/clone');
+    const scan = p.scan(req('/r/a', 'scan'));
+    workers[0]!.done(3);
+    expect(workers).toHaveLength(1);
+    expect(await scan).toEqual({ complete: true, nested: ['/r/a/clone'] });
+    expect((await count).status).toBe('ok');
+  });
+
+  it.each([
+    ['cancelled by its ticket', (p: SizePool) => { p.cancel('t1'); }],
+    ['the worker fails', () => { workers[0]!.emit('error', new Error('boom')); }],
+    ['the worker exits without a result', () => { workers[0]!.emit('exit', 1); }],
+  ] as const)('is incomplete when %s', async (_label, end) => {
+    const p = pool();
+    const r = p.scan(req('/r/a'));
+    end(p);
+    expect(await r).toEqual({ complete: false, nested: [] });
+  });
+
+  it('is incomplete when the queue is full', async () => {
+    const p = pool();
+    for (let i = 0; i < 2 + 64; i++) void p.count(req(`/r/${i}`));
+    expect(await p.scan(req('/r/over'))).toEqual({ complete: false, nested: [] });
+  });
+
+  it('ignores a nested message whose path is not a string', async () => {
+    const p = pool();
+    const r = p.scan(req('/r/a'));
+    workers[0]!.nested(42);
+    workers[0]!.nested(null);
+    workers[0]!.done(1);
+    expect(await r).toEqual({ complete: true, nested: [] });
   });
 });

@@ -4,7 +4,8 @@
  * stopped at its time limit (60 s by default) and answers with the last progress as a partial figure,
  * or a timeout when nothing was counted. Requests carry a ticket so a closed panel can cancel all of
  * its requests at once; a job is terminated only when no other ticket still waits for it. Completed
- * and partial figures are saved through the injected repository.
+ * and partial figures are saved through the injected repository. The same walk reports nested
+ * repositories, so `scan` (the remove dialog's search) shares a count's job, limit and cancel rules.
  */
 import log from 'electron-log/main';
 import type { SizeRowKey, WorktreeSizesRepo } from '@main/repos/worktree-sizes-repo';
@@ -31,7 +32,13 @@ export interface SizePoolDeps {
   timeoutMs?: number;
 }
 
-interface Waiter { ticket: string; resolve(result: SizeResult): void }
+/** What the remove search found under a folder; `complete` is false unless the walk finished. */
+export interface ScanResult { complete: boolean; nested: string[] }
+
+/** How a job ended: its size result and the nested repositories its walk reported. */
+interface Outcome { size: SizeResult; nested: string[] }
+
+interface Waiter { ticket: string; resolve(outcome: Outcome): void }
 
 interface Job {
   request: SizeRequest;
@@ -39,10 +46,11 @@ interface Job {
   worker: WorkerLike | null;
   timer: ReturnType<typeof setTimeout> | null;
   last: { bytes: number; approximate: boolean };
+  nested: Set<string>;
   settled: boolean;
 }
 
-type WorkerMessage = { type: 'progress' | 'done'; bytes: number; approximate: boolean };
+type WorkerMessage = { type: 'progress' | 'done'; bytes: number; approximate: boolean } | { type: 'nested'; path: string };
 
 const MAX_RUNNING = 2;
 const MAX_QUEUED = 64;
@@ -51,7 +59,8 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 /** Narrows a worker message; anything malformed is ignored by the caller. */
 function asWorkerMessage(m: unknown): WorkerMessage | null {
   if (typeof m !== 'object' || m === null) return null;
-  const { type, bytes, approximate } = m as Record<string, unknown>;
+  const { type, bytes, approximate, path } = m as Record<string, unknown>;
+  if (type === 'nested') return typeof path === 'string' ? { type, path } : null;
   if (type !== 'progress' && type !== 'done') return null;
   if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0 || typeof approximate !== 'boolean') return null;
   return { type, bytes, approximate };
@@ -66,17 +75,27 @@ export class SizePool {
   constructor(private readonly deps: SizePoolDeps) {}
 
   /** Counts `request`'s target, joining an existing job for the same path. Never rejects. */
-  count(request: SizeRequest): Promise<SizeResult> {
+  async count(request: SizeRequest): Promise<SizeResult> {
+    return (await this.run(request)).size;
+  }
+
+  /** Searches `request`'s target for nested repositories (and counts it), on the same terms as `count`. Never rejects. */
+  async scan(request: SizeRequest): Promise<ScanResult> {
+    const { size, nested } = await this.run(request);
+    return { complete: size.status === 'ok', nested };
+  }
+
+  private run(request: SizeRequest): Promise<Outcome> {
     return new Promise((resolve) => {
       const waiter = { ticket: request.ticket, resolve };
       const existing = this.jobs.get(request.key.path);
       if (existing) { existing.waiters.push(waiter); return; }
       if (this.running >= MAX_RUNNING && this.queue.length >= MAX_QUEUED) {
         log.warn('[worktrees] size queue full', { path: request.key.path });
-        resolve({ status: 'failed', reason: 'busy' });
+        resolve({ size: { status: 'failed', reason: 'busy' }, nested: [] });
         return;
       }
-      const job: Job = { request, waiters: [waiter], worker: null, timer: null, last: { bytes: 0, approximate: false }, settled: false };
+      const job: Job = { request, waiters: [waiter], worker: null, timer: null, last: { bytes: 0, approximate: false }, nested: new Set(), settled: false };
       this.jobs.set(request.key.path, job);
       if (this.running < MAX_RUNNING) this.start(job); else this.queue.push(job);
     });
@@ -90,7 +109,7 @@ export class SizePool {
       const mine = job.waiters.filter((w) => w.ticket === ticket);
       if (mine.length === 0) continue;
       job.waiters = job.waiters.filter((w) => w.ticket !== ticket);
-      for (const w of mine) w.resolve({ status: 'cancelled' });
+      for (const w of mine) w.resolve({ size: { status: 'cancelled' }, nested: [...job.nested] });
       cancelled += mine.length;
       if (job.waiters.length === 0) abandoned.push(job);
     }
@@ -121,6 +140,7 @@ export class SizePool {
   private onMessage(job: Job, raw: unknown): void {
     const m = asWorkerMessage(raw);
     if (!m) return;
+    if (m.type === 'nested') { job.nested.add(m.path); return; }
     job.last = { bytes: m.bytes, approximate: m.approximate };
     if (m.type === 'done') this.settle(job, this.snapshotResult(job, 'ok'));
   }
@@ -145,7 +165,8 @@ export class SizePool {
     if (job.worker) { void job.worker.terminate(); }
     if (queued < 0) this.running--;
     if (result && (result.status === 'ok' || result.status === 'partial')) this.save(job, result);
-    for (const w of job.waiters) w.resolve(result ?? { status: 'cancelled' });
+    const outcome: Outcome = { size: result ?? { status: 'cancelled' }, nested: [...job.nested] };
+    for (const w of job.waiters) w.resolve(outcome);
     this.pump();
   }
 

@@ -35,7 +35,7 @@ const ALL: WorktreeChannel[] = [
 
 describe('worktree handlers', () => {
   it.each(ALL)('%s rejects an unknown project', async (channel) => {
-    const req = { projectId: 424242, path: '/x', target: { kind: 'shared' }, ticket: 't', acknowledgeLoss: false, branch: { mode: 'new', name: 'b' } };
+    const req = { projectId: 424242, path: '/x', target: { kind: 'shared' }, ticket: 't', acknowledgedLoss: null, acknowledgedUnscanned: false, branch: { mode: 'new', name: 'b' } };
     await expect(callRaw(channel, req)).rejects.toThrow('no project 424242');
   });
 
@@ -82,16 +82,49 @@ describe('worktree handlers', () => {
     await expect(callRaw('git:worktrees-size', { projectId: p.id, target: { kind: 'shared' }, ticket: 'x'.repeat(201) })).rejects.toThrow();
   });
 
-  it('remove-preview and remove pass the path and the acknowledgement through', async () => {
+  it('remove-preview and remove pass the path, ticket and acknowledgements through', async () => {
     const wt = join(f.base, 'wt');
     addWorktree(f.main, wt, 'wt');
     writeFileSync(join(wt, 'u'), 'u');
     const p = f.projects.upsert(f.rootId, f.main, 'proj');
-    expect(await call('git:worktrees-remove-preview', { projectId: p.id, path: wt })).toMatchObject({ loss: { untracked: 1 } });
-    expect(await call('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgeLoss: false })).toMatchObject({ kind: 'needs-confirm' });
-    expect(await callRaw('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgeLoss: 'yes' })).toMatchObject({ kind: 'needs-confirm' });
-    expect(await call('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgeLoss: true })).toEqual({ kind: 'removed', deletedProjectIds: [] });
-    await expect(callRaw('git:worktrees-remove', { projectId: p.id, acknowledgeLoss: true })).rejects.toThrow('path must be a string');
+    expect(await call('git:worktrees-remove-preview', { projectId: p.id, path: wt, ticket: 'pv' })).toMatchObject({ loss: { untracked: 1 }, nested: [], scanComplete: true });
+    expect(f.scan.calls.map((c) => c.ticket)).toEqual(['pv']);
+    expect(await call('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgedLoss: null, acknowledgedUnscanned: false })).toMatchObject({ kind: 'needs-confirm' });
+    f.scan.complete = false;
+    const loss = { modified: 0, untracked: 1, unreachableCommits: false };
+    expect(await call('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgedLoss: loss, acknowledgedUnscanned: false })).toEqual({ kind: 'needs-scan-confirm' });
+    expect(await call('git:worktrees-remove', { projectId: p.id, path: wt, acknowledgedLoss: loss, acknowledgedUnscanned: true })).toEqual({ kind: 'removed', deletedProjectIds: [] });
+  });
+
+  it('rejects a malformed remove-preview ticket', async () => {
+    const p = f.projects.upsert(f.rootId, f.main, 'proj');
+    await expect(callRaw('git:worktrees-remove-preview', { projectId: p.id, path: f.main })).rejects.toThrow('ticket must be a short string');
+    await expect(callRaw('git:worktrees-remove-preview', { projectId: p.id, path: f.main, ticket: 'x'.repeat(201) })).rejects.toThrow('ticket must be a short string');
+  });
+
+  it.each([
+    ['a missing acknowledgedLoss', { acknowledgedUnscanned: false }],
+    ['the old boolean acknowledgement', { acknowledgedLoss: true, acknowledgedUnscanned: false }],
+    ['a string', { acknowledgedLoss: 'all', acknowledgedUnscanned: false }],
+    ['a negative count', { acknowledgedLoss: { modified: -1, untracked: 0, unreachableCommits: false }, acknowledgedUnscanned: false }],
+    ['a fractional count', { acknowledgedLoss: { modified: 0.5, untracked: 0, unreachableCommits: false }, acknowledgedUnscanned: false }],
+    ['an unsafe integer', { acknowledgedLoss: { modified: 2 ** 53, untracked: 0, unreachableCommits: false }, acknowledgedUnscanned: false }],
+    ['a string count', { acknowledgedLoss: { modified: '1', untracked: 0, unreachableCommits: false }, acknowledgedUnscanned: false }],
+    ['a missing untracked count', { acknowledgedLoss: { modified: 1, unreachableCommits: false }, acknowledgedUnscanned: false }],
+    ['a non-boolean unreachableCommits', { acknowledgedLoss: { modified: 0, untracked: 0, unreachableCommits: 1 }, acknowledgedUnscanned: false }],
+    ['a missing acknowledgedUnscanned', { acknowledgedLoss: null }],
+    ['a truthy non-boolean acknowledgedUnscanned', { acknowledgedLoss: null, acknowledgedUnscanned: 'yes' }],
+  ])('remove rejects %s and runs no git remove', async (_label, extra) => {
+    const wt = join(f.base, 'wt');
+    addWorktree(f.main, wt, 'wt');
+    const p = f.projects.upsert(f.rootId, f.main, 'proj');
+    await expect(callRaw('git:worktrees-remove', { projectId: p.id, path: wt, ...extra })).rejects.toThrow(/acknowledged(Loss|Unscanned)/);
+    expect(f.runGitCommand).not.toHaveBeenCalled();
+  });
+
+  it('remove rejects a missing path', async () => {
+    const p = f.projects.upsert(f.rootId, f.main, 'proj');
+    await expect(callRaw('git:worktrees-remove', { projectId: p.id, acknowledgedLoss: null, acknowledgedUnscanned: false })).rejects.toThrow('path must be a string');
   });
 
   it('open passes the path through', async () => {

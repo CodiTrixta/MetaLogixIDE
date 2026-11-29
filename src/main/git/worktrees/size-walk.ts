@@ -4,6 +4,8 @@
  * Windows sums file sizes and always reports the figure as approximate. Symlinks are counted as
  * themselves and never followed, a file with several hard links counts once, the root's own `.git`
  * and every listed nested worktree are skipped, and unreadable folders mark the result approximate.
+ * Every folder below the top level that holds a `.git` folder or file (a nested repository or
+ * worktree, ignored or not) is reported through `onNested`, so the same walk serves the remove scan.
  */
 import { lstatSync, opendirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,6 +40,8 @@ export interface WalkOptions {
   platform: NodeJS.Platform;
   fs?: WalkFs;
   onProgress?: (progress: WalkProgress) => void;
+  /** Called once for each folder below the root that holds a `.git` folder or file. */
+  onNested?: (repo: string) => void;
   progressEveryMs?: number;
   now?: () => number;
 }
@@ -112,8 +116,9 @@ export function walkSize(opts: WalkOptions): WalkProgress {
     let st: WalkStats;
     try { st = fs.lstatSync(path, { bigint: true }); } catch (error) { noteFailure(tally, error); continue; }
     addEntry(tally, st, windows);
-    const children = st.isDirectory() ? readNames(fs, path, tally).map((name) => join(path, name)) : [];
-    for (const child of children) if (!skip.has(fold(child))) stack.push(child);
+    const names = st.isDirectory() ? readNames(fs, path, tally) : [];
+    if (path !== opts.root && names.some((name) => fold(name) === '.git')) opts.onNested?.(path);
+    for (const child of names.map((name) => join(path, name))) if (!skip.has(fold(child))) stack.push(child);
     report();
   }
   return snapshot();

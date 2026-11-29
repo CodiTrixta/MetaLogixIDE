@@ -4,7 +4,6 @@
  * when two of those name the same folder. Windows compares case-insensitively; every other platform
  * compares exactly. The platform is a parameter so both rule sets are testable everywhere.
  */
-import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -19,20 +18,6 @@ function api(platform: NodeJS.Platform): PathApi {
 function key(p: string, platform: NodeJS.Platform): string {
   const resolved = api(platform).resolve(p);
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-/** The key two paths share when `samePath` says they are the same folder. */
-export function pathKey(p: string, platform: NodeJS.Platform): string {
-  return key(p, platform);
-}
-
-/** Synchronous `pathKey` of `p`'s real path; a path that cannot be resolved keeps its lexical form. */
-export function realPathKeySync(p: string, platform: NodeJS.Platform): string {
-  try {
-    return key(realpathSync.native(p), platform);
-  } catch {
-    return key(p, platform);
-  }
 }
 
 /** A path from git output in the platform's native form, without a trailing separator. */

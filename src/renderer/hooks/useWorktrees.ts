@@ -8,11 +8,13 @@ export type OkList = Extract<WorktreeListResult, { kind: 'ok' }>;
 export type WorktreesView =
   | { kind: 'hidden' }
   | { kind: 'loading' }
+  | { kind: 'error' }
   | { kind: 'message'; text: string }
   | { kind: 'ok'; data: OkList };
 
 const HIDDEN: WorktreesView = { kind: 'hidden' };
 const LOADING: WorktreesView = { kind: 'loading' };
+const ERROR: WorktreesView = { kind: 'error' };
 
 function toView(result: unknown): WorktreesView {
   const kind = (result as { kind?: unknown } | null | undefined)?.kind;
@@ -25,7 +27,7 @@ function toView(result: unknown): WorktreesView {
 
 /**
  * The Worktrees section's list for `projectId`, requested only while `enabled` (the section is
- * expanded). `view` is hidden for a non-repository, an unknown answer or a failed request, a message
+ * expanded). `view` is hidden for a non-repository or an unknown answer, `error` for a failed request, a message
  * for submodule, missing git or old git, and the list otherwise. `refresh` lists again and resolves
  * to the new list (null unless it is the ok kind and still the newest request). Only the newest
  * request's answer is applied, and an answer for a previous project is never shown.
@@ -43,7 +45,7 @@ export function useWorktrees(projectId: number | null, enabled: boolean): { view
     try {
       view = toView(await api.invoke('git:worktrees-list', { projectId }));
     } catch {
-      view = HIDDEN;
+      view = ERROR;
     } finally {
       gate.settle(seq);
     }

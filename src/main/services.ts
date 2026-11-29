@@ -34,7 +34,7 @@ import { runGitCommand } from './git/run-git-command';
 import { SizePool } from './git/worktrees/size-pool';
 import { createSizeWorker } from './git/worktrees/create-size-worker';
 import { createGitVersionProbe } from './git/worktrees/git-probe';
-import type { WorktreeDeps } from './git/worktrees/worktree-service';
+import type { WorktreeDeps } from './git/worktrees/worktree-listing';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -119,6 +119,16 @@ function lastOutputAt(ptyManager: PtyManager, shell: ShellKey): number | null {
   return live?.lastDataAt ?? null;
 }
 
+/** The PTY manager, with every spawn decorated by the Claude hook launch decorator. */
+function buildPtyManager(sessions: SessionRegistry, hookRuntime: ClaudeHookRuntime): PtyManager {
+  const claudeDecorator = createLaunchDecorator({
+    sessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
+  });
+  return new PtyManager({
+    spawnDecorator: (projectId, shellIndex, launch) => claudeDecorator(projectId, shellIndex, launch),
+  });
+}
+
 /** The Worktrees section's dependencies, with the app's single size pool and saved-size repo. */
 function buildWorktreeDeps(db: Database, projects: ProjectsRepo, roots: RootsRepo, ptyManager: PtyManager): WorktreeDeps {
   const sizes = new WorktreeSizesRepo(db);
@@ -157,13 +167,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     receiver: hookReceiver, homeDir: home,
     forwarderPath: opts.hookForwarderPath ?? resolve('resources/claude-hooks/forward.cjs'),
   });
-  const claudeDecorator = createLaunchDecorator({
-    sessions: hookSessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
-  });
-  const ptyManager = new PtyManager({
-    spawnDecorator: (projectId, shellIndex, launch) =>
-      claudeDecorator(projectId, shellIndex, launch),
-  });
+  const ptyManager = buildPtyManager(hookSessions, hookRuntime);
   const watcher = new RootWatcher({ cap: settings.get('max_watched_paths') });
   const hookHistory = new ClaudeHookHistory({
     sessions: hookSessions,

@@ -1,48 +1,28 @@
-import { useCallback, useId, useMemo, useReducer, useState } from 'react';
-import { api } from '@renderer/api';
-import { toast } from '@renderer/hooks/useToasts';
-import { useWorktrees, type OkList } from '@renderer/hooks/useWorktrees';
+import { useId, useReducer, useState } from 'react';
+import { useWorktrees } from '@renderer/hooks/useWorktrees';
+import { useWorktreeOpen } from '@renderer/hooks/useWorktreeOpen';
 import { useWorktreeSizes } from '@renderer/hooks/useWorktreeSizes';
 import { useShortcutPlatform } from '@renderer/shortcut-platform';
-import { formatSize } from '@renderer/format-size';
 import { readWorktreesOpen, writeWorktreesOpen } from '@renderer/worktrees-open-store';
-import { resolveSize, SHARED_KEY, sortWorktrees, worktreeTotal, type SizeState, type SortMode } from '@renderer/worktree-total';
+import { resolveSize, type SizeState, type SortMode } from '@renderer/worktree-total';
 import { WORKTREES_COPY as COPY, WORKTREES_TESTIDS as IDS } from '@renderer/worktrees-copy';
 import type { Project } from '@shared/types';
 import type { WorktreeEntry } from '@shared/worktree-types';
 import { ChevronIcon } from '../ChevronIcon';
 import { CreateWorktreeDialog } from './CreateWorktreeDialog';
 import { RemoveWorktreeDialog } from './RemoveWorktreeDialog';
-import { blockTip, WorktreeRow } from './WorktreeRow';
-import { WorktreeSizeCell } from './WorktreeSizeCell';
+import { WorktreesBody } from './WorktreesBody';
+import { WorktreeTotal } from './WorktreeTotal';
 
 interface Props {
   readonly projectId: number;
   readonly onOpenProject: (project: Project) => unknown;
 }
 
-const LINK = 'text-[10px] text-[color:var(--accent-label,var(--accent))] hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[--accent] rounded';
-
-function TotalText({ list, states }: { list: OkList; states: ReadonlyMap<string, SizeState> }): React.JSX.Element {
-  const { bytes, atLeast } = worktreeTotal(list.worktrees, list.shared.size, states);
-  const figure = formatSize(bytes);
-  return <span data-testid={IDS.total} className="text-[10px] tabular-nums text-[--text-muted]">{COPY.total(atLeast ? COPY.atLeast(figure) : figure)}</span>;
-}
-
-function useOpenAction(projectId: number, onOpenProject: (p: Project) => unknown, refresh: () => Promise<unknown>): (path: string) => void {
-  return useCallback((path: string) => {
-    void (async () => {
-      try {
-        const r = await api.invoke('git:worktrees-open', { projectId, path });
-        if (r.kind === 'opened') { onOpenProject(r.project); return; }
-        if (r.kind === 'blocked') { toast(blockTip(r.reason), { kind: 'warning' }); return; }
-        toast(COPY.stale, { kind: 'warning' });
-        await refresh();
-      } catch (e) {
-        toast(String(e).replace(/^Error:\s*/, ''), { kind: 'error' });
-      }
-    })();
-  }, [projectId, onOpenProject, refresh]);
+/** The bytes of a worktree's size, or null while it is being counted, failed or has no figure, so no stale figure is shown. */
+function knownBytes(states: ReadonlyMap<string, SizeState>, entry: WorktreeEntry): number | null {
+  const size = resolveSize(states.get(entry.path), entry.size);
+  return size.counting || size.failed ? null : size.snapshot?.bytes ?? null;
 }
 
 /**
@@ -60,11 +40,9 @@ export function WorktreesSection({ projectId, onOpenProject }: Props): React.JSX
   const { view, refresh } = useWorktrees(projectId, open);
   const list = view.kind === 'ok' ? view.data : null;
   const { states, requestAll, retry } = useWorktreeSizes(projectId, open, list);
-  const rows = useMemo(() => (list ? sortWorktrees(list.worktrees, sort, states) : []), [list, sort, states]);
   const [removing, setRemoving] = useState<WorktreeEntry | null>(null);
   const [creating, setCreating] = useState(false);
-  const openWorktree = useOpenAction(projectId, onOpenProject, refresh);
-  const now = Date.now();
+  const openWorktree = useWorktreeOpen(projectId, onOpenProject, refresh);
 
   const toggle = (): void => { writeWorktreesOpen(projectId, !open); rerender(); };
   const reload = async (recount = true): Promise<void> => {
@@ -80,34 +58,16 @@ export function WorktreesSection({ projectId, onOpenProject }: Props): React.JSX
           <ChevronIcon collapsed={!open} />
           {COPY.title}
         </button>
-        {open && list && <TotalText list={list} states={states} />}
+        {open && list && <WorktreeTotal list={list} states={states} />}
       </div>
       <div id={bodyId} hidden={!open} className="space-y-0.5">
-        {open && list && (
-          <>
-            <div className="flex items-center gap-3 px-1.5 pb-1">
-              <button type="button" data-testid={IDS.sort} aria-pressed={sort === 'size'} onClick={() => setSort(sort === 'size' ? 'default' : 'size')} className={LINK}>{COPY.sortBySize}</button>
-              <button type="button" data-testid={IDS.newWorktree} aria-disabled={list.hasCommits ? undefined : true} title={list.hasCommits ? undefined : COPY.noCommitsTip}
-                onClick={list.hasCommits ? () => setCreating(true) : undefined} className={`${LINK} ${list.hasCommits ? '' : 'opacity-40 cursor-not-allowed'}`}>{COPY.newWorktree}</button>
-              <button type="button" data-testid={IDS.refresh} onClick={() => void reload()} className={LINK}>{COPY.refresh}</button>
-            </div>
-            {rows.map((e) => (
-              <WorktreeRow key={e.path} entry={e} size={resolveSize(states.get(e.path), e.size)} now={now} windows={windows}
-                onRetry={() => retry({ kind: 'worktree', path: e.path })} onOpen={() => openWorktree(e.path)} onRemove={() => setRemoving(e)} />
-            ))}
-            <div data-testid={IDS.shared} className="flex items-center gap-2 px-1.5 py-1 text-[11px] text-[--text-muted]">
-              <span className="flex-1 truncate" title={list.shared.path}>{COPY.sharedLabel}</span>
-              <WorktreeSizeCell view={resolveSize(states.get(SHARED_KEY), list.shared.size)} now={now} windows={windows} onRetry={() => retry({ kind: 'shared' })} />
-            </div>
-          </>
-        )}
-        {open && view.kind === 'message' && <p data-testid={IDS.message} className="px-1.5 py-1 text-[11px] text-[--text-muted]">{view.text}</p>}
+        {open && <WorktreesBody view={view} states={states} windows={windows} onRefresh={() => void reload()} onRetry={retry} onOpen={openWorktree} onRemove={setRemoving} onCreate={() => setCreating(true)} sort={sort} onSort={() => setSort(sort === 'size' ? 'default' : 'size')} />}
       </div>
       {creating && list && (
         <CreateWorktreeDialog projectId={projectId} list={list} onClose={() => setCreating(false)} onCreated={() => { void reload(); }} onOpenProject={onOpenProject} />
       )}
       {removing && (
-        <RemoveWorktreeDialog projectId={projectId} entry={removing} sizeBytes={resolveSize(states.get(removing.path), removing.size).snapshot?.bytes ?? null}
+        <RemoveWorktreeDialog projectId={projectId} entry={removing} sizeBytes={knownBytes(states, removing)}
           onClose={() => setRemoving(null)} onFinished={(recount) => { void reload(recount); }} />
       )}
     </section>
