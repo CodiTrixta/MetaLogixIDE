@@ -28,6 +28,13 @@ import type { UsageService } from './usage/service';
 import type { P2PServices } from './p2p/types';
 import type { ChatService } from './chat/service';
 import type { CredentialStore } from './credential-store';
+import { WorktreeSizesRepo } from './repos/worktree-sizes-repo';
+import { runGit } from './git/run-git';
+import { runGitCommand } from './git/run-git-command';
+import { SizePool } from './git/worktrees/size-pool';
+import { createSizeWorker } from './git/worktrees/create-size-worker';
+import { createGitVersionProbe } from './git/worktrees/git-probe';
+import type { WorktreeDeps } from './git/worktrees/worktree-listing';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -83,6 +90,8 @@ export interface Services {
   feedback?: import('./feedback/outbox-watcher').FeedbackWatcher;
   /** safeStorage-backed credential store; attached in createServices once `app` is ready. */
   credentialStore: CredentialStore | null;
+  /** Dependencies of the Git panel's Worktrees section: git runners, repos, and the one size pool. */
+  worktrees: WorktreeDeps;
 }
 
 /**
@@ -108,6 +117,28 @@ function applyPermissionModeEnvOverride(settings: SettingsRepo): void {
 function lastOutputAt(ptyManager: PtyManager, shell: ShellKey): number | null {
   const live = ptyManager.liveShells().find((s) => s.projectId === shell.projectId && s.shellIndex === shell.shellIndex);
   return live?.lastDataAt ?? null;
+}
+
+/** The PTY manager, with every spawn decorated by the Claude hook launch decorator. */
+function buildPtyManager(sessions: SessionRegistry, hookRuntime: ClaudeHookRuntime): PtyManager {
+  const claudeDecorator = createLaunchDecorator({
+    sessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
+  });
+  return new PtyManager({
+    spawnDecorator: (projectId, shellIndex, launch) => claudeDecorator(projectId, shellIndex, launch),
+  });
+}
+
+/** The Worktrees section's dependencies, with the app's single size pool and saved-size repo. */
+function buildWorktreeDeps(db: Database, projects: ProjectsRepo, roots: RootsRepo, ptyManager: PtyManager): WorktreeDeps {
+  const sizes = new WorktreeSizesRepo(db);
+  return {
+    runGit, runGitCommand, projects, roots, sizes,
+    liveProjectIds: () => ptyManager.liveShells().map((shell) => shell.projectId),
+    pool: new SizePool({ createWorker: createSizeWorker, repo: sizes, now: () => Date.now() }),
+    gitVersion: createGitVersionProbe(runGit),
+    platform: process.platform,
+  };
 }
 
 /**
@@ -136,13 +167,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     receiver: hookReceiver, homeDir: home,
     forwarderPath: opts.hookForwarderPath ?? resolve('resources/claude-hooks/forward.cjs'),
   });
-  const claudeDecorator = createLaunchDecorator({
-    sessions: hookSessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
-  });
-  const ptyManager = new PtyManager({
-    spawnDecorator: (projectId, shellIndex, launch) =>
-      claudeDecorator(projectId, shellIndex, launch),
-  });
+  const ptyManager = buildPtyManager(hookSessions, hookRuntime);
   const watcher = new RootWatcher({ cap: settings.get('max_watched_paths') });
   const hookHistory = new ClaudeHookHistory({
     sessions: hookSessions,
@@ -164,5 +189,6 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     dropStaging, clipboardImage: createClipboardImage(), listMise: listMiseTasks, keepAwake: null,
     homeDir: home, migrationsDir,
     credentialStore: null,
+    worktrees: buildWorktreeDeps(db, projects, roots, ptyManager),
   };
 }
