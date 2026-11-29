@@ -14,6 +14,7 @@ import type { FleetEntry, P2PSettings, P2PSettingsView } from './p2p-contract';
 import type { EngineStatus, GroupView, HeadlessEngine } from './group-chat';
 import type { StatAppFileResult, UploadProgressEvent, UploadRequest, UploadResult } from './remote-upload-contract';
 import type { MetaprojectEvents, MetaprojectIpc } from './metaproject-contract';
+import type { BranchOption, CreateResult, CreateWorktreeRequest, OpenResult, RemovePreview, RemoveResult, SizeResult, SizeTarget, WorktreeListResult } from './worktree-types';
 
 /**
  * Single-character git status codes we bubble up. The two-position
@@ -349,6 +350,17 @@ export interface IpcContract extends MetaprojectIpc {
   'git:commit':      { request: { projectId: number; message: string }; response: { ok: true } };
   'git:push':        { request: { projectId: number }; response: { ok: true; output: string } };
   'git:pull':        { request: { projectId: number }; response: { ok: true; output: string } };
+  // Worktrees section of the git panel (local projects only). Expected failures are result values.
+  'git:worktrees-list':           { request: { projectId: number }; response: WorktreeListResult };
+  'git:worktrees-branches':       { request: { projectId: number }; response: { branches: BranchOption[] } };
+  /** Counts one size off the main thread. `ticket` groups a panel's requests so they can be cancelled together. */
+  'git:worktrees-size':           { request: { projectId: number; target: SizeTarget; ticket: string }; response: SizeResult };
+  'git:worktrees-size-cancel':    { request: { ticket: string }; response: { cancelled: number } };
+  'git:worktrees-remove-preview': { request: { projectId: number; path: string }; response: RemovePreview | { kind: 'stale' } };
+  /** `acknowledgeLoss` is true only from the dialog's second, explicit step. */
+  'git:worktrees-remove':         { request: { projectId: number; path: string; acknowledgeLoss: boolean }; response: RemoveResult };
+  'git:worktrees-open':           { request: { projectId: number; path: string }; response: OpenResult };
+  'git:worktrees-create':         { request: CreateWorktreeRequest; response: CreateResult };
 
   // dialogs
   'dialogs:pick-directory': { request: undefined; response: { path: string | null } };
