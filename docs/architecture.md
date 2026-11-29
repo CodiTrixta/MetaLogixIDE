@@ -197,6 +197,14 @@ stay cheap and must never wait on a child process.
   a broken pipe leaves git's exit status and stderr unchanged. Other stdin
   write errors return a failure result
   (`src/main/git/run-git-command.ts:33-63`).
+- **Worktree sizes are counted in a worker thread.** `git:worktrees-size`
+  never walks a folder on the main thread. `SizePool`
+  (`src/main/git/worktrees/size-pool.ts`) starts one Node worker thread per
+  count, runs at most 2 at a time with up to 64 queued, and joins a request
+  for a target that is already being counted. A count is stopped after 60 s;
+  the last progress figure (posted about every 250 ms) becomes a partial
+  result. A panel's requests share one ticket, and `git:worktrees-size-cancel`
+  stops every count held only by that ticket.
 - **mise task listing is asynchronous.** `tasks:discover` and `tasks:run`
   list mise tasks through the async `execFile` in `listMiseTasks`
   (`src/main/domain/mise-cli.ts:48`). mise is killed after 5 s. A project
@@ -1671,6 +1679,81 @@ Rules:
   Switching from Diff back to Shell does not focus the terminal.
 - The Git panel uses the same `git:panel-status` and `git:file-diff`
   handlers. It keeps its own unified diff, without highlighting.
+
+### Git worktrees
+
+The sidebar Git panel has a collapsible Worktrees section for local
+projects. It lists every worktree of the project's repository, shows the
+size on disk of each one, of the shared git data and in total, and can
+sort the rows by size. From a row the user can remove a worktree or open it
+as a project, and the section can create a new worktree. Remote projects do
+not get the section: the Git panel is not mounted for them, and no p2p
+method was added.
+
+| Layer | File | Responsibility |
+|---|---|---|
+| Contract | `src/shared/worktree-types.ts` | Every shape the section uses, and the eight `git:worktrees-*` channels in `src/shared/ipc-contract.ts`. Expected failures are result values, never thrown errors. |
+| Logic | `src/shared/parse-worktree-list.ts` | Parses `git worktree list --porcelain -z`. NUL separators keep paths with spaces or newlines intact. |
+| Logic | `src/shared/parse-porcelain-loss.ts` | Counts modified and untracked files from `git status --porcelain -z` for the remove dialog's loss step. |
+| Logic | `src/shared/branch-name.ts` | `validateBranchName`: git's documented ref-name rules, used by the create dialog and by main before git runs. Git still has the final say. |
+| IO | `src/main/git/worktrees/git-probe.ts` | Checks git is installed and at least 2.36, and whether the folder is a repository or a submodule. |
+| IO | `src/main/git/worktrees/worktree-service.ts` | Lists worktrees, marks the current, missing and busy ones, attaches saved sizes, and lists local branches. |
+| Logic | `src/main/git/worktrees/worktree-paths.ts` | Path identity by real path, with case folding on Windows. |
+| IO | `src/main/git/worktrees/size-walk.ts`, `size-worker.ts`, `size-pool.ts`, `create-size-worker.ts` | The size count (see Main-process responsiveness). |
+| IO | `src/main/git/worktrees/worktree-remove.ts` | The remove preview and the remove. |
+| IO | `src/main/git/worktrees/worktree-open.ts` | Open as project. |
+| IO | `src/main/git/worktrees/worktree-create.ts`, `info-exclude.ts` | Create, and the `.worktrees/` line in `info/exclude`. |
+| IO | `src/main/repos/worktree-sizes-repo.ts` | Saved sizes in the `worktree_sizes` table (`migrations/0006_worktree_sizes.sql`). |
+| IO | `src/main/git/worktrees/handlers.ts` | Thin handlers: request-shape checks, project lookup, service call. |
+| Presentation | `src/renderer/hooks/useWorktrees.ts`, `useWorktreeSizes.ts` | Load the list and request sizes behind request gates. No timer: nothing is polled. |
+| Logic | `src/renderer/format-size.ts`, `relative-age.ts`, `worktree-total.ts`, `worktrees-open-store.ts` | Decimal units, "2 min ago", the total and the sort, and the per-project open state in `localStorage`. |
+| Presentation | `src/renderer/components/git/WorktreesSection.tsx`, `WorktreeRow.tsx`, `WorktreeSizeCell.tsx`, `RemoveWorktreeDialog.tsx`, `CreateWorktreeDialog.tsx` | The section, its rows and both dialogs, mounted by `GitPanel.tsx`. |
+| Contract | `src/renderer/worktrees-copy.ts` | Every string and test id of the section and its dialogs. |
+
+Rules:
+
+- **Git 2.36 or later.** Older git, or no git, shows a one-line message in
+  place of the list.
+- **Every path from the renderer is checked against a fresh
+  `git worktree list`.** A path that is not listed gets `stale`, and the
+  renderer shows a plain error and refreshes. This also limits size counts
+  to listed worktrees and the common git folder.
+- **Size counting.** A size is allocated bytes (`blocks` × 512) like `du`.
+  It counts ignored files such as `node_modules`, counts a hard-linked file
+  once, and never follows symlinks. A worktree's own `.git` and every
+  worktree nested inside it are left out. Unreadable folders are skipped and
+  the figure is marked approximate. On Windows the figure is the sum of file
+  sizes and is always marked approximate. Shared git data is the
+  repository's common git folder, counted once.
+- **Saved sizes.** Each finished or partial count is saved in
+  `worktree_sizes` and survives a restart. When the section opens it
+  recounts only entries with no saved size, a partial one, or one older
+  than 10 minutes (`SIZE_STALE_MS`). Refresh, create and remove recount
+  all. Saved rows for paths that are no longer worktrees of that repository
+  are deleted. The section starts collapsed and counts nothing while
+  collapsed; collapsing or switching project cancels counts in progress.
+- **Remove.** Not offered for the main, locked, bare or current worktree, or
+  for one where a metaIDE shell runs: a shell counts when its project's
+  launch folder is the worktree or inside it. A shell that `cd`ed in, or a
+  process started outside metaIDE, is not detected. Every check runs again
+  at confirm time. Uncommitted files, or commits on no branch in a detached
+  worktree, need a second, explicit step that names the loss; `--force` is
+  passed only from that step and only for file loss. The branch is never
+  deleted. Removing a missing worktree clears only git's record. In every
+  case the metaIDE projects at or inside the folder are deleted, with their
+  saved shells and prompts, after git succeeds.
+- **Open as project.** Reuses the project whose real path matches, unhiding
+  a hidden one. Otherwise it adds one project for exactly that folder under
+  the current project's root, in the same path form a rescan produces, so a
+  rescan never adds a second row. No root is added.
+- **Create.** Runs `git worktree add` through `runGitCommand`, so hooks and
+  credential helpers run, and stops it after 5 minutes. A new branch starts
+  at the selected project's current commit. The default folder is
+  `<main worktree>/.worktrees/<branch with slashes as dashes>`; if that
+  folder is not already ignored, `.worktrees/` is appended to the
+  repository's `info/exclude` (never `.gitignore`). A non-empty target
+  folder is refused before git runs, because git creates the branch before
+  it rejects the folder.
 
 ### Group chats between agents
 
