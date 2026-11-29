@@ -9,7 +9,9 @@ import { unstagePaths } from '@renderer/git-unstage-paths';
 import { createRequestGate } from '@renderer/diff/diff-load-state';
 import { ICON_SIZE, ICON_STROKE } from './icon-size';
 import { Tooltip } from './Tooltip';
+import { WorktreesSection } from './git/WorktreesSection';
 import type { GitChangeEntry } from '@shared/ipc-contract';
+import type { Project } from '@shared/types';
 
 type FileEntry = GitChangeEntry;
 interface Status {
@@ -68,7 +70,7 @@ export function usePanelStatus(projectId: number | null): { status: Status | nul
  * A row click delegates the diff to the Diff tab via `onOpenInDiff` so the
  * full side-by-side view lives in exactly one place (AC33 rev 2).
  */
-export function GitPanel({ projectId, onOpenInDiff }: { projectId: number | null; onOpenInDiff?: (entryKey: string) => void }) {
+export function GitPanel({ projectId, onOpenInDiff, onOpenProject }: { projectId: number | null; onOpenInDiff?: (entryKey: string) => void; onOpenProject?: (project: Project) => unknown }) {
   const platform = useShortcutPlatform();
   const { status, refresh } = usePanelStatus(projectId);
   const [message, setMessage] = useState('');
@@ -212,6 +214,7 @@ export function GitPanel({ projectId, onOpenInDiff }: { projectId: number | null
             <Row key={`t:${f.path}`} file={f} group="untracked" onAction={() => void stageOne(f.path)} action="+" busy={busy === `stage:${f.path}`} onOpenInDiff={onOpenInDiff} />
           ))}
         </Section>
+        {onOpenProject && <WorktreesSection projectId={projectId} onOpenProject={onOpenProject} />}
       </div>
 
       <div className="border-t border-[--border] p-2 space-y-2 shrink-0 bg-[--panel]/40">

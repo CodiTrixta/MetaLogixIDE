@@ -1,2 +1,163 @@
-// Stub created in the setup pass; the owning agent replaces this file.
-export {};
+/**
+ * Runs worktree size counts in worker threads, at most two at once with up to 64 waiting. A request
+ * for a target already running or waiting joins that job instead of starting another. Each job is
+ * stopped at its time limit (60 s by default) and answers with the last progress as a partial figure,
+ * or a timeout when nothing was counted. Requests carry a ticket so a closed panel can cancel all of
+ * its requests at once; a job is terminated only when no other ticket still waits for it. Completed
+ * and partial figures are saved through the injected repository.
+ */
+import log from 'electron-log/main';
+import type { SizeRowKey, WorktreeSizesRepo } from '@main/repos/worktree-sizes-repo';
+import type { SizeResult } from '@shared/worktree-types';
+
+/** What the worker needs to count one folder. `exclude`: absolute paths of nested worktrees. */
+export interface SizeJobData { root: string; exclude: string[]; platform: NodeJS.Platform }
+
+/** The part of `worker_threads.Worker` the pool uses. */
+export interface WorkerLike {
+  on(event: 'message', fn: (message: unknown) => void): unknown;
+  on(event: 'error', fn: (error: Error) => void): unknown;
+  on(event: 'exit', fn: (code: number) => void): unknown;
+  terminate(): Promise<number>;
+}
+
+/** One size request: the row it saves to, what to count, and the ticket that owns it. */
+export interface SizeRequest { key: SizeRowKey; data: SizeJobData; ticket: string }
+
+export interface SizePoolDeps {
+  createWorker(data: SizeJobData): WorkerLike;
+  repo: Pick<WorktreeSizesRepo, 'upsert'>;
+  now(): number;
+  timeoutMs?: number;
+}
+
+interface Waiter { ticket: string; resolve(result: SizeResult): void }
+
+interface Job {
+  request: SizeRequest;
+  waiters: Waiter[];
+  worker: WorkerLike | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  last: { bytes: number; approximate: boolean };
+  settled: boolean;
+}
+
+type WorkerMessage = { type: 'progress' | 'done'; bytes: number; approximate: boolean };
+
+const MAX_RUNNING = 2;
+const MAX_QUEUED = 64;
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+/** Narrows a worker message; anything malformed is ignored by the caller. */
+function asWorkerMessage(m: unknown): WorkerMessage | null {
+  if (typeof m !== 'object' || m === null) return null;
+  const { type, bytes, approximate } = m as Record<string, unknown>;
+  if (type !== 'progress' && type !== 'done') return null;
+  if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0 || typeof approximate !== 'boolean') return null;
+  return { type, bytes, approximate };
+}
+
+/** Schedules size counts over worker threads; one instance per app. */
+export class SizePool {
+  private readonly jobs = new Map<string, Job>();
+  private readonly queue: Job[] = [];
+  private running = 0;
+
+  constructor(private readonly deps: SizePoolDeps) {}
+
+  /** Counts `request`'s target, joining an existing job for the same path. Never rejects. */
+  count(request: SizeRequest): Promise<SizeResult> {
+    return new Promise((resolve) => {
+      const waiter = { ticket: request.ticket, resolve };
+      const existing = this.jobs.get(request.key.path);
+      if (existing) { existing.waiters.push(waiter); return; }
+      if (this.running >= MAX_RUNNING && this.queue.length >= MAX_QUEUED) {
+        log.warn('[worktrees] size queue full', { path: request.key.path });
+        resolve({ status: 'failed', reason: 'busy' });
+        return;
+      }
+      const job: Job = { request, waiters: [waiter], worker: null, timer: null, last: { bytes: 0, approximate: false }, settled: false };
+      this.jobs.set(request.key.path, job);
+      if (this.running < MAX_RUNNING) this.start(job); else this.queue.push(job);
+    });
+  }
+
+  /** Cancels every request of `ticket`; returns how many requests were cancelled. */
+  cancel(ticket: string): number {
+    let cancelled = 0;
+    const abandoned: Job[] = [];
+    for (const job of this.jobs.values()) {
+      const mine = job.waiters.filter((w) => w.ticket === ticket);
+      if (mine.length === 0) continue;
+      job.waiters = job.waiters.filter((w) => w.ticket !== ticket);
+      for (const w of mine) w.resolve({ status: 'cancelled' });
+      cancelled += mine.length;
+      if (job.waiters.length === 0) abandoned.push(job);
+    }
+    const isQueued = (job: Job) => Number(this.queue.includes(job));
+    const queuedFirst = abandoned.sort((a, b) => isQueued(b) - isQueued(a));
+    for (const job of queuedFirst) this.settle(job, null);
+    return cancelled;
+  }
+
+  private start(job: Job): void {
+    this.running++;
+    try {
+      job.worker = this.deps.createWorker(job.request.data);
+    } catch (error) {
+      log.error('[worktrees] size worker could not start', { path: job.request.key.path, error });
+      this.settle(job, { status: 'failed', reason: 'error' });
+      return;
+    }
+    job.worker.on('message', (m) => this.onMessage(job, m));
+    job.worker.on('error', (error) => {
+      log.warn('[worktrees] size worker failed', { path: job.request.key.path, error });
+      this.settle(job, { status: 'failed', reason: 'error' });
+    });
+    job.worker.on('exit', () => this.settle(job, { status: 'failed', reason: 'error' }));
+    job.timer = setTimeout(() => this.onTimeout(job), this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  }
+
+  private onMessage(job: Job, raw: unknown): void {
+    const m = asWorkerMessage(raw);
+    if (!m) return;
+    job.last = { bytes: m.bytes, approximate: m.approximate };
+    if (m.type === 'done') this.settle(job, this.snapshotResult(job, 'ok'));
+  }
+
+  private onTimeout(job: Job): void {
+    log.info('[worktrees] size count hit the time limit', { path: job.request.key.path, bytes: job.last.bytes });
+    this.settle(job, job.last.bytes > 0 ? this.snapshotResult(job, 'partial') : { status: 'failed', reason: 'timeout' });
+  }
+
+  private snapshotResult(job: Job, status: 'ok' | 'partial'): SizeResult {
+    return { status, bytes: job.last.bytes, approximate: job.last.approximate, partial: status === 'partial', countedAt: this.deps.now() };
+  }
+
+  /** Ends `job` once: stops its worker and timer, saves a figure, answers its waiters (none when `result` is null), and moves the queue. */
+  private settle(job: Job, result: SizeResult | null): void {
+    if (job.settled) return;
+    job.settled = true;
+    if (job.timer) clearTimeout(job.timer);
+    this.jobs.delete(job.request.key.path);
+    const queued = this.queue.indexOf(job);
+    if (queued >= 0) this.queue.splice(queued, 1);
+    if (job.worker) { void job.worker.terminate(); }
+    if (queued < 0) this.running--;
+    if (result && (result.status === 'ok' || result.status === 'partial')) this.save(job, result);
+    for (const w of job.waiters) w.resolve(result ?? { status: 'cancelled' });
+    this.pump();
+  }
+
+  private save(job: Job, snapshot: { bytes: number; approximate: boolean; partial: boolean; countedAt: number }): void {
+    try {
+      this.deps.repo.upsert(job.request.key, { bytes: snapshot.bytes, approximate: snapshot.approximate, partial: snapshot.partial, countedAt: snapshot.countedAt });
+    } catch (error) {
+      log.warn('[worktrees] could not save a size', { path: job.request.key.path, error });
+    }
+  }
+
+  private pump(): void {
+    while (this.running < MAX_RUNNING && this.queue.length > 0) this.start(this.queue.shift()!);
+  }
+}

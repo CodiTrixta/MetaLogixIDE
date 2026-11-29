@@ -4,6 +4,7 @@
  * import these; the IPC channels that carry them are declared in `ipc-contract.ts`.
  */
 import type { Project } from './types';
+import type { BranchNameReason } from './branch-name';
 
 /** A counted size. `approximate`: some folders could not be read, or the figure is a Windows file-size sum. `partial`: counting stopped at the time limit. `countedAt`: epoch ms. */
 export interface SizeSnapshot { bytes: number; approximate: boolean; partial: boolean; countedAt: number }
@@ -73,11 +74,14 @@ export type OpenResult =
   | { kind: 'blocked'; reason: BlockReason }
   | { kind: 'stale' };
 
+/** Why main refused a create before running git. Branch-name reasons come from `validateBranchName`. */
+export type CreateInvalidReason = BranchNameReason | 'path-invalid' | 'no-commits' | 'branch-not-local';
+
 export interface CreateWorktreeRequest { projectId: number; branch: { mode: 'new' | 'existing'; name: string }; path: string }
 
 export type CreateResult =
   | { kind: 'created'; path: string }
-  | { kind: 'invalid'; message: string }
+  | { kind: 'invalid'; reason: CreateInvalidReason }
   | { kind: 'git-error'; message: string }
   | { kind: 'timeout' };
 

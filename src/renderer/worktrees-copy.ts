@@ -96,6 +96,12 @@ export const WORKTREES_COPY = {
     trailing: 'A branch name cannot end with "/" or ".".',
     'at-brace': 'A branch name cannot contain "@{".',
   },
+  /** Create refusals that are not about the branch name's spelling. */
+  createInvalid: {
+    'path-invalid': 'Choose a full folder path.',
+    'no-commits': 'This repository has no commits yet.',
+    'branch-not-local': 'Choose a local branch.',
+  },
 
   // Toasts
   removed: (folder: string) => `Removed worktree ${folder}`,

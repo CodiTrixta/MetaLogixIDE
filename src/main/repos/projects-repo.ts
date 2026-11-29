@@ -52,6 +52,16 @@ export class ProjectsRepo {
     return (this.db.prepare('SELECT * FROM projects WHERE root_id = ?').all(rootId) as Row[]).map(toProject);
   }
 
+  /**
+   * The project, hidden ones included, whose stored path resolves to `realPath`. `realOf` maps a
+   * stored path to its comparison key (real path, case-folded where the file system ignores case).
+   */
+  findByRealPath(realPath: string, realOf: (storedPath: string) => string): Project | null {
+    const rows = this.db.prepare('SELECT * FROM projects ORDER BY id').all() as Row[];
+    const row = rows.find((r) => realOf(r.path) === realPath);
+    return row ? toProject(row) : null;
+  }
+
   /** Deletes the row; the schema cascades to its shells, recents and prompts. */
   remove(id: number): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);

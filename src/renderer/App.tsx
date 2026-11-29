@@ -1159,7 +1159,7 @@ function MainApp() {
                           onDismiss={() => setActiveView('projects')}
                         />
                       )}
-                      {activeView === 'git' && <GitPanel projectId={selected?.id ?? null} onOpenInDiff={openInDiff} />}
+                      {activeView === 'git' && <GitPanel projectId={selected?.id ?? null} onOpenInDiff={openInDiff} onOpenProject={pick} />}
                       {activeView === 'tasks' && (
                         <TasksPanel
                           projectId={selected?.id ?? null}
