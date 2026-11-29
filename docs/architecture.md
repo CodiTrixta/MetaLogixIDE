@@ -205,6 +205,8 @@ stay cheap and must never wait on a child process.
   the last progress figure (posted about every 250 ms) becomes a partial
   result. A panel's requests share one ticket, and `git:worktrees-size-cancel`
   stops every count held only by that ticket.
+  The remove dialog's search for nested repositories runs through the same
+  pool (`SizePool.scan`), with the same limit and ticket cancel.
 - **mise task listing is asynchronous.** `tasks:discover` and `tasks:run`
   list mise tasks through the async `execFile` in `listMiseTasks`
   (`src/main/domain/mise-cli.ts:48`). mise is killed after 5 s. A project
@@ -1697,9 +1699,10 @@ method was added.
 | Logic | `src/shared/parse-porcelain-loss.ts` | Counts modified and untracked files from `git status --porcelain -z` for the remove dialog's loss step. |
 | Logic | `src/shared/branch-name.ts` | `validateBranchName`: git's documented ref-name rules, used by the create dialog and by main before git runs. Git still has the final say. |
 | IO | `src/main/git/worktrees/git-probe.ts` | Checks git is installed and at least 2.36, and whether the folder is a repository or a submodule. |
-| IO | `src/main/git/worktrees/worktree-service.ts` | Lists worktrees, marks the current, missing and busy ones, attaches saved sizes, and lists local branches. |
+| IO | `src/main/git/worktrees/worktree-listing.ts` | The shared listing and allow-list: a fresh `git worktree list` per request, path matching, the current worktree, the live-shell check, and git's message without `fatal: `. Remove, open, create and the service build on it. |
+| IO | `src/main/git/worktrees/worktree-service.ts` | Lists worktrees, marks the current, missing, busy and nested-holding ones, attaches saved sizes, requests counts, and lists local branches. |
 | Logic | `src/main/git/worktrees/worktree-paths.ts` | Path identity by real path, with case folding on Windows. |
-| IO | `src/main/git/worktrees/size-walk.ts`, `size-worker.ts`, `size-pool.ts`, `create-size-worker.ts` | The size count (see Main-process responsiveness). |
+| IO | `src/main/git/worktrees/size-walk.ts`, `size-worker.ts`, `size-pool.ts`, `create-size-worker.ts` | The size count, and the search for nested repositories that runs on the same walk (see Main-process responsiveness). |
 | IO | `src/main/git/worktrees/worktree-remove.ts` | The remove preview and the remove. |
 | IO | `src/main/git/worktrees/worktree-open.ts` | Open as project. |
 | IO | `src/main/git/worktrees/worktree-create.ts`, `info-exclude.ts` | Create, and the `.worktrees/` line in `info/exclude`. |
@@ -1724,7 +1727,9 @@ Rules:
   worktree nested inside it are left out. Unreadable folders are skipped and
   the figure is marked approximate. On Windows the figure is the sum of file
   sizes and is always marked approximate. Shared git data is the
-  repository's common git folder, counted once.
+  repository's common git folder, counted once. The header total is marked
+  "at least" when any part is partial, failed or still counting, and
+  approximate when any part is approximate.
 - **Saved sizes.** Each finished or partial count is saved in
   `worktree_sizes` and survives a restart. When the section opens it
   recounts only entries with no saved size, a partial one, or one older
@@ -1736,9 +1741,21 @@ Rules:
   for one where a metaIDE shell runs: a shell counts when its project's
   launch folder is the worktree or inside it. A shell that `cd`ed in, or a
   process started outside metaIDE, is not detected. Every check runs again
-  at confirm time. Uncommitted files, or commits on no branch in a detached
-  worktree, need a second, explicit step that names the loss; `--force` is
-  passed only from that step and only for file loss. The branch is never
+  at confirm time. Remove is refused when another worktree or git
+  repository sits inside the folder at any depth, including under ignored
+  folders that `git status` does not report. Main finds them three ways:
+  listed worktrees inside the folder, untracked `??` entries ending in `/`,
+  and a walk for any `.git` below the top level that never follows a
+  symlink. The walk is a `SizePool.scan` job with the size count's 60 s
+  limit; it runs for the preview (under the dialog's ticket) and again
+  right before git runs, so a repository made in between is still caught.
+  A walk that hits the limit needs `acknowledgedUnscanned`, sent only from
+  the dialog's "Remove without checking" step; anything found always
+  blocks. Uncommitted files, or commits on no branch in a detached
+  worktree, need a second, explicit step that names the loss. The request
+  carries the loss the user saw (`acknowledgedLoss`); a larger loss at
+  confirm returns `needs-confirm` with the new figures. `--force` is passed
+  only when an acknowledged loss includes files. The branch is never
   deleted. Removing a missing worktree clears only git's record. In every
   case the metaIDE projects at or inside the folder are deleted, with their
   saved shells and prompts, after git succeeds.

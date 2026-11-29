@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { WORKTREES_COPY as C, WORKTREES_TESTIDS as T } from '../../src/renderer/worktrees-copy';
 import { closeApp, openProject, projectId, sendLine, waitForShell } from './helpers/claude-harness';
@@ -30,8 +30,12 @@ import {
  */
 
 let w: WtWorld | undefined;
+/** Folders a test made unreadable; made readable again before the fixture is deleted. */
+let unreadable: string[] = [];
 
 test.afterEach(async () => {
+  for (const d of unreadable) { try { chmodSync(d, 0o755); } catch { /* already gone */ } }
+  unreadable = [];
   if (w) await closeApp(w.h.app);
   w?.h.cleanup();
   w = undefined;
@@ -272,6 +276,7 @@ test('3. sizes: Calculating…, then figures within 5% of du; hard link once; sh
   // Total: sum of worktrees plus shared, no "at least" once everything is counted.
   const total = win().getByTestId(T.total);
   await expect(total).not.toContainText(/at least/i);
+  await expect(total, 'nothing was unreadable, so the total is not marked approximate').not.toContainText('~');
   const sum = Object.values(got).reduce((a, b) => a + b, 0) + sharedBytes;
   expect(within(parseSize(await total.innerText()), sum, 0.06), `total ${await total.innerText()} vs ${sum} B`).toBe(true);
 
@@ -506,6 +511,8 @@ test('7f. remove is disabled, with a reason, for main, locked, current and busy 
   await expectTip(rm(w.main), C.mainTip);
   await expectTip(rm(w.wt.locked), C.lockedTip);
   await expectTip(rm(w.wt.sib), C.currentTip);
+  await expectTip(rm(w.wt.nest), C.nestedTip);
+  await expect(rm(w.wt.space), 'positive control: a worktree inside main, with nothing inside it, is removable').toBeEnabled();
   await expect(rm(w.wt.detached), 'positive control: an ordinary worktree can be removed').toBeEnabled();
   await expect(rm(w.wt.dirty), 'not busy yet').toBeEnabled();
 
@@ -531,6 +538,61 @@ test('7g. a shell started while the dialog is open blocks the confirm', async ()
   expect(existsSync(w.wt.sib), 'nothing was removed').toBe(true);
   expect(git(w.main, ['worktree', 'list'])).toContain(NAMES.sib);
   await expect(rowAt(w.wt.sib), 'positive control: the row is still listed').toHaveCount(1);
+});
+
+test('7h. remove is refused while a git repository sits inside the folder, even under an ignored folder', async () => {
+  w = await launchWorld();
+  const clone = join(w.wt.sib, 'vendor-ignored', 'clone');
+  mkdirSync(clone, { recursive: true });
+  git(clone, ['init', '-q', '-b', 'trunk']);
+  writeFileSync(join(clone, 'f.txt'), 'precious\n');
+  git(clone, ['add', '-A']);
+  git(clone, ['commit', '-q', '-m', 'precious work']);
+  appendFileSync(join(w.main, '.git', 'info', 'exclude'), 'vendor-ignored/\n');
+  expect(porcelain(w.wt.sib), 'the clone is hidden from git status (ignored), so only the nested scan can find it').toEqual([]);
+  expect(existsSync(join(clone, '.git'))).toBe(true);
+
+  await openProject(win(), NAMES.main);
+  await showGit();
+  await expand();
+  await expect(rows()).toHaveCount(10);
+  const dlg = await startRemove(w.wt.sib);
+  await expect(dlg, 'the nested repository is listed').toContainText(clone, { timeout: 70_000 });
+  await expect(dlg).toContainText(C.nestedTip);
+  await expect(win().getByTestId(T.removeConfirm), 'no confirm is offered').toHaveCount(0);
+  await expect(win().getByTestId(T.removeForce)).toHaveCount(0);
+  await expect(dlg.getByRole('button', { name: C.cancel }), 'positive control: the dialog is live and can be cancelled').toBeEnabled();
+  await dlg.getByRole('button', { name: C.cancel }).click();
+  await expect(dlg).toBeHidden();
+  expect(existsSync(join(clone, 'f.txt')), 'the nested repository is still on disk').toBe(true);
+  expect(existsSync(w.wt.sib)).toBe(true);
+  await expect(rowAt(w.wt.sib)).toHaveCount(1);
+});
+
+test('7i. a size that skipped an unreadable folder is marked approximate, and so is the total', async () => {
+  test.skip(process.platform === 'win32', 'chmod 000 does not hide folders on Windows');
+  w = await launchWorld();
+  const hidden = join(w.wt.sib, 'noaccess');
+  mkdirSync(hidden);
+  writeFileSync(join(hidden, 'x.txt'), 'x');
+  chmodSync(hidden, 0o000);
+  unreadable.push(hidden);
+  let readable = true;
+  try { readdirSync(hidden); } catch { readable = false; }
+  expect(readable, 'seed: the folder must really be unreadable (is the suite running as root?)').toBe(false);
+
+  await openProject(win(), NAMES.main);
+  await showGit();
+  await expand();
+  await expect(rows()).toHaveCount(10);
+  await settled();
+  const sibTitle = await rowAt(w.wt.sib).getByTestId(T.size).getAttribute('title');
+  expect(sibTitle, 'the worktree with the unreadable folder says its size may be low').toContain(C.approximateTip);
+  const mainTitle = await rowAt(w.main).getByTestId(T.size).getAttribute('title');
+  expect(mainTitle, 'positive control: a fully readable worktree has no such note').not.toContain(C.approximateTip);
+  const total = win().getByTestId(T.total);
+  await expect(total.getByText('~')).toBeVisible();
+  await expect(total.locator('[tabindex="0"]')).toHaveAttribute('title', C.approximateTotalTip);
 });
 
 /* ═══════════════════════════════ 8. open as project ═══════════════════════════════ */
