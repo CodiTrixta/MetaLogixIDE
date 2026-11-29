@@ -6,8 +6,9 @@
  * Nested repositories come from three sources: the worktree list, `git status` (`??` folder records)
  * and a search of the whole folder (ignored folders included) run in the size pool. The search runs at
  * preview and again on the confirm that would run git, so a repository created in between is still
- * found; a search that hit its time limit needs `acknowledgedUnscanned`. A confirm only goes ahead when
- * the loss found is no larger than `acknowledgedLoss`. Git deletes the folder (`git worktree remove`,
+ * found; a search that hit its time limit needs `acknowledgedUnscanned`. The refusals, loss and force
+ * checks run again after that search, right before git. A confirm only goes ahead when the loss found
+ * is no larger than `acknowledgedLoss`. Git deletes the folder (`git worktree remove`,
  * hooks included); metaIDE never deletes worktree files itself, passes `--force` only when the user
  * acknowledged file loss and files remain, and never deletes a branch.
  */
@@ -30,6 +31,9 @@ type ProjectRef = RemovePreview['projects'][number];
 
 /** A listed entry together with the fresh listing it was found in. */
 interface Found { listing: Listing; entry: ResolvedWorktree }
+
+/** A confirm that passed the cheap checks: the listed entry and whether git needs `--force`. */
+interface Ready { found: Found; force: boolean }
 
 /** What `git status` says removing an entry would lose, and the nested repositories it names (absolute). */
 interface Inspection { loss: LossSummary; nested: string[] }
@@ -145,29 +149,48 @@ async function runRemove(deps: WorktreeDeps, project: Project, entry: ResolvedWo
   return { kind: 'removed', deletedProjectIds: projects.map((p) => p.id) };
 }
 
-/** The confirm-time checks for a folder on disk; returns the refusal, or how to run git. */
-async function confirmOnDisk(deps: WorktreeDeps, found: Found, req: RemoveRequest): Promise<RemoveResult | { force: boolean }> {
-  const { loss, nested } = await inspect(deps, found.entry);
-  if (nestedPaths(found, nested, deps.platform).length > 0) return { kind: 'blocked', reason: 'nested' };
-  const force = forceFor(loss, req.acknowledgedLoss);
-  if (force === null) return { kind: 'needs-confirm', loss };
-  const scan = await search(deps, found, `worktree-remove:${randomUUID()}`);
-  if (scan.nested.length > 0) return { kind: 'blocked', reason: 'nested' };
-  if (!scan.complete && !req.acknowledgedUnscanned) return { kind: 'needs-scan-confirm' };
-  return { force };
-}
-
-/** Re-checks and removes the worktree at `req.path`; see the module docblock for the rules. */
-export async function removeWorktree(deps: WorktreeDeps, project: Project, req: RemoveRequest): Promise<RemoveResult> {
+/**
+ * The cheap confirm-time checks against a fresh listing: stale, refused (incl. a live shell), nested
+ * per the listing and `git status`, or loss beyond the acknowledgement; otherwise the entry and whether
+ * to force. A missing folder is never forced.
+ */
+async function checkNow(deps: WorktreeDeps, project: Project, req: RemoveRequest): Promise<RemoveResult | Ready> {
   const found = await listedEntry(deps, project, req.path);
   if (!found) return { kind: 'stale' };
   const reason = await blockReason(deps, found);
   if (reason) return { kind: 'blocked', reason };
-  if (found.entry.missing) return runRemove(deps, project, found.entry, false);
-  const checked = await confirmOnDisk(deps, found, req);
-  if ('kind' in checked) {
-    if (checked.kind === 'blocked') log.info('[worktrees] remove refused', { projectId: project.id, reason: checked.reason });
-    return checked;
-  }
-  return runRemove(deps, project, found.entry, checked.force);
+  if (found.entry.missing) return { found, force: false };
+  const { loss, nested } = await inspect(deps, found.entry);
+  if (nestedPaths(found, nested, deps.platform).length > 0) return { kind: 'blocked', reason: 'nested' };
+  const force = forceFor(loss, req.acknowledgedLoss);
+  return force === null ? { kind: 'needs-confirm', loss } : { found, force };
+}
+
+/** The full-folder search for nested repositories; returns the refusal, or null when git may run. */
+async function searchRefusal(deps: WorktreeDeps, found: Found, req: RemoveRequest): Promise<RemoveResult | null> {
+  const scan = await search(deps, found, `worktree-remove:${randomUUID()}`);
+  if (scan.nested.length > 0) return { kind: 'blocked', reason: 'nested' };
+  return !scan.complete && !req.acknowledgedUnscanned ? { kind: 'needs-scan-confirm' } : null;
+}
+
+/** Logs a refusal and returns it unchanged. */
+function refuse(project: Project, result: RemoveResult): RemoveResult {
+  if (result.kind === 'blocked') log.info('[worktrees] remove refused', { projectId: project.id, reason: result.reason });
+  return result;
+}
+
+/**
+ * Re-checks and removes the worktree at `req.path`; see the module docblock for the rules. The cheap
+ * checks run before the search so a first click on a dirty worktree costs no walk, and again after it,
+ * right before git, so a file or shell that appeared during the walk is still caught.
+ */
+export async function removeWorktree(deps: WorktreeDeps, project: Project, req: RemoveRequest): Promise<RemoveResult> {
+  const first = await checkNow(deps, project, req);
+  if ('kind' in first) return refuse(project, first);
+  if (first.found.entry.missing) return runRemove(deps, project, first.found.entry, false);
+  const refusal = await searchRefusal(deps, first.found, req);
+  if (refusal) return refuse(project, refusal);
+  const last = await checkNow(deps, project, req);
+  if ('kind' in last) return refuse(project, last);
+  return runRemove(deps, project, last.found.entry, last.force);
 }

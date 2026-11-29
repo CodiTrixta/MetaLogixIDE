@@ -76,8 +76,10 @@ export const WORKTREES_COPY = {
   forceConfirm: 'Discard changes and remove',
   scanning: 'Checking for git repositories inside this folder…',
   unscannedTitle: 'Could not finish checking this folder',
-  unscannedBody: 'The check for git repositories inside this folder stopped at the 60-second limit. Removing it could delete a repository that is inside.',
+  unscannedBody: 'The check for git repositories inside this folder did not finish. Removing it could delete a repository that is inside.',
   unscannedConfirm: 'Remove without checking',
+  /** Shown while git deletes the folder, after the checks have passed. */
+  removing: 'Removing…',
   unreachableConfirm: 'Remove anyway',
 
   // Errors

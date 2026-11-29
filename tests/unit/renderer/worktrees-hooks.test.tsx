@@ -3,12 +3,14 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SizeResult, SizeSnapshot, WorktreeEntry, WorktreeListResult } from '@shared/worktree-types';
 import { WORKTREES_COPY } from '@renderer/worktrees-copy';
+import { SHARED_KEY } from '@renderer/worktree-total';
 
 const invoke = vi.fn();
 vi.mock('@renderer/api', () => ({ api: { invoke: (...a: unknown[]) => invoke(...a), on: () => () => {} } }));
 
 import { useWorktrees } from '@renderer/hooks/useWorktrees';
 import { useWorktreeSizes } from '@renderer/hooks/useWorktreeSizes';
+import { useWorktreeFreeBranches } from '@renderer/hooks/useWorktreeFreeBranches';
 
 const NOW = 1_800_000_000_000;
 const snap = (bytes: number, over: Partial<SizeSnapshot> = {}): SizeSnapshot => ({ bytes, approximate: false, partial: false, countedAt: NOW - 60_000, ...over });
@@ -272,5 +274,86 @@ describe('useWorktreeSizes', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60 * 60_000); });
     expect(sizeCalls().length).toBe(before);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('Refresh after a finished count keeps the old figure as prior while recounting', async () => {
+    invoke.mockResolvedValueOnce(okSize(5));
+    const data = okList([entry('/a', { size: null })]);
+    const { result } = renderHook(() => useWorktreeSizes(1, true, data));
+    await flush();
+    expect(result.current.states.get('/a')).toEqual({ status: 'done', snapshot: expect.objectContaining({ bytes: 5 }) });
+    invoke.mockImplementation(() => new Promise(() => {}));
+    act(() => result.current.requestAll(data));
+    expect(result.current.states.get('/a')).toEqual({ status: 'counting', prior: expect.objectContaining({ bytes: 5 }) });
+  });
+
+  it('Retry after a failed count keeps the old figure as prior', async () => {
+    invoke.mockResolvedValueOnce({ status: 'failed', reason: 'timeout' });
+    const data = okList([entry('/a', { size: snap(9, { partial: true }) })]);
+    const { result } = renderHook(() => useWorktreeSizes(1, true, data));
+    await flush();
+    expect(result.current.states.get('/a')).toEqual({ status: 'failed', reason: 'timeout', prior: snap(9, { partial: true }) });
+    invoke.mockImplementation(() => new Promise(() => {}));
+    act(() => result.current.retry({ kind: 'worktree', path: '/a' }));
+    expect(result.current.states.get('/a')).toEqual({ status: 'counting', prior: snap(9, { partial: true }) });
+  });
+
+  it('Retry of the shared row uses the saved shared figure as prior', async () => {
+    invoke.mockImplementation(() => new Promise(() => {}));
+    const data = okList([], snap(7));
+    const { result } = renderHook(() => useWorktreeSizes(1, true, data));
+    await flush();
+    act(() => result.current.retry({ kind: 'shared' }));
+    expect(sizeCalls().at(-1)?.target).toEqual({ kind: 'shared' });
+    expect(result.current.states.get(SHARED_KEY)).toEqual({ status: 'counting', prior: snap(7) });
+  });
+
+  it('Retry of an unknown worktree has no prior', async () => {
+    invoke.mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() => useWorktreeSizes(1, true, okList([])));
+    await flush();
+    act(() => result.current.retry({ kind: 'worktree', path: '/gone' }));
+    expect(result.current.states.get('/gone')).toEqual({ status: 'counting', prior: null });
+  });
+
+  it('a request with no session (collapsed) sends nothing and sets no state', async () => {
+    const data = okList([entry('/a', { size: null })]);
+    const { result } = renderHook(() => useWorktreeSizes(1, false, data));
+    await flush();
+    act(() => { result.current.requestAll(data); result.current.retry({ kind: 'shared' }); });
+    await flush();
+    expect(sizeCalls()).toEqual([]);
+    expect(result.current.states.size).toBe(0);
+  });
+});
+
+describe('useWorktreeFreeBranches', () => {
+  it('keeps only branches not checked out anywhere', async () => {
+    invoke.mockResolvedValue({ branches: [{ name: 'a', checkedOutAt: null }, { name: 'b', checkedOutAt: '/x' }] });
+    const { result } = renderHook(() => useWorktreeFreeBranches(1));
+    await waitFor(() => expect(result.current).toEqual([{ name: 'a', checkedOutAt: null }]));
+  });
+
+  it('a rejected request gives an empty list', async () => {
+    invoke.mockRejectedValue(new Error('boom'));
+    const { result } = renderHook(() => useWorktreeFreeBranches(1));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('git:worktrees-branches', { projectId: 1 }));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current).toEqual([]);
+  });
+
+  it('a rejection after unmount is ignored', async () => {
+    let reject: (e: Error) => void = () => {};
+    invoke.mockImplementation(() => new Promise((_r, rj) => { reject = rj; }));
+    const { unmount } = renderHook(() => useWorktreeFreeBranches(1));
+    unmount();
+    await act(async () => { reject(new Error('late')); });
+  });
+
+  it('a reply without a branches array gives an empty list', async () => {
+    invoke.mockResolvedValue({});
+    const { result } = renderHook(() => useWorktreeFreeBranches(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current).toEqual([]);
   });
 });

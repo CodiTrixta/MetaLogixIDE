@@ -16,9 +16,9 @@ const HIDDEN: WorktreesView = { kind: 'hidden' };
 const LOADING: WorktreesView = { kind: 'loading' };
 const ERROR: WorktreesView = { kind: 'error' };
 
-function toView(result: unknown): WorktreesView {
-  const kind = (result as { kind?: unknown } | null | undefined)?.kind;
-  if (kind === 'ok') return { kind: 'ok', data: result as OkList };
+function toView(result: WorktreeListResult | null | undefined): WorktreesView {
+  const kind = result?.kind;
+  if (result?.kind === 'ok') return { kind: 'ok', data: result };
   if (kind === 'submodule') return { kind: 'message', text: WORKTREES_COPY.submodule };
   if (kind === 'git-missing') return { kind: 'message', text: WORKTREES_COPY.gitMissing };
   if (kind === 'git-too-old') return { kind: 'message', text: WORKTREES_COPY.gitTooOld };

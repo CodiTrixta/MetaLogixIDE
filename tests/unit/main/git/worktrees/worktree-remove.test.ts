@@ -416,6 +416,35 @@ describe('the acknowledged loss covers only what it showed', () => {
   });
 });
 
+describe('changes made while the confirm search runs', () => {
+  const scanThen = (f: Fixture, during: () => void) => {
+    const real = f.deps.pool.scan;
+    return { ...f.deps, pool: { ...f.deps.pool, scan: async (r: Parameters<typeof real>[0]) => { during(); return real(r); } } };
+  };
+
+  it('asks again with the new loss when a file is written during the search, and keeps it', async () => {
+    const wt = join(f.base, 'wt');
+    addWorktree(f.main, wt, 'wt');
+    writeFileSync(join(wt, 'u'), 'u');
+    const shown = { modified: 0, untracked: 1, unreachableCommits: false };
+    const deps = scanThen(f, () => writeFileSync(join(wt, 'agent.txt'), 'written during the walk'));
+    expect(await remove(f, wt, shown, false, deps)).toEqual({ kind: 'needs-confirm', loss: { modified: 0, untracked: 2, unreachableCommits: false } });
+    expect(removeCalls(f)).toEqual([]);
+    expect(readFileSync(join(wt, 'agent.txt'), 'utf8')).toBe('written during the walk');
+  });
+
+  it('refuses as busy when a shell starts in the worktree during the search', async () => {
+    const wt = join(f.base, 'wt');
+    addWorktree(f.main, wt, 'wt');
+    const p = f.projects.upsert(f.rootId, wt, 'wt');
+    const deps = scanThen(f, () => f.live.push(p.id));
+    expect(await remove(f, wt, EVERYTHING, true, deps)).toEqual({ kind: 'blocked', reason: 'busy' });
+    expect(removeCalls(f)).toEqual([]);
+    expect(existsSync(wt)).toBe(true);
+    expect(f.projects.get(p.id)).not.toBeNull();
+  });
+});
+
 describe('unreachable commits and remote-tracking refs', () => {
   it('does not flag a detached worktree whose commit is only on a remote-tracking ref', async () => {
     git(f.main, 'checkout', '-q', '-b', 'tmp');

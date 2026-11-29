@@ -5,7 +5,8 @@
  * or a timeout when nothing was counted. Requests carry a ticket so a closed panel can cancel all of
  * its requests at once; a job is terminated only when no other ticket still waits for it. Completed
  * and partial figures are saved through the injected repository. The same walk reports nested
- * repositories, so `scan` (the remove dialog's search) shares a count's job, limit and cancel rules.
+ * repositories, so `scan` (the remove dialog's search) shares a count's job, limit and cancel rules;
+ * a scan waits ahead of every size count, and a waiting count it joins moves ahead with it.
  */
 import log from 'electron-log/main';
 import type { SizeRowKey, WorktreeSizesRepo } from '@main/repos/worktree-sizes-repo';
@@ -25,6 +26,7 @@ export interface WorkerLike {
 /** One size request: the row it saves to, what to count, and the ticket that owns it. */
 export interface SizeRequest { key: SizeRowKey; data: SizeJobData; ticket: string }
 
+/** What the pool is built from: the worker factory, the repository figures are saved to, the clock, and the time limit (60 s when omitted). */
 export interface SizePoolDeps {
   createWorker(data: SizeJobData): WorkerLike;
   repo: Pick<WorktreeSizesRepo, 'upsert'>;
@@ -48,6 +50,7 @@ interface Job {
   last: { bytes: number; approximate: boolean };
   nested: Set<string>;
   settled: boolean;
+  urgent: boolean;
 }
 
 type WorkerMessage = { type: 'progress' | 'done'; bytes: number; approximate: boolean } | { type: 'nested'; path: string };
@@ -76,29 +79,46 @@ export class SizePool {
 
   /** Counts `request`'s target, joining an existing job for the same path. Never rejects. */
   async count(request: SizeRequest): Promise<SizeResult> {
-    return (await this.run(request)).size;
+    return (await this.run(request, false)).size;
   }
 
   /** Searches `request`'s target for nested repositories (and counts it), on the same terms as `count`. Never rejects. */
   async scan(request: SizeRequest): Promise<ScanResult> {
-    const { size, nested } = await this.run(request);
+    const { size, nested } = await this.run(request, true);
     return { complete: size.status === 'ok', nested };
   }
 
-  private run(request: SizeRequest): Promise<Outcome> {
+  private run(request: SizeRequest, urgent: boolean): Promise<Outcome> {
     return new Promise((resolve) => {
       const waiter = { ticket: request.ticket, resolve };
       const existing = this.jobs.get(request.key.path);
-      if (existing) { existing.waiters.push(waiter); return; }
+      if (existing) { this.join(existing, waiter, urgent); return; }
       if (this.running >= MAX_RUNNING && this.queue.length >= MAX_QUEUED) {
         log.warn('[worktrees] size queue full', { path: request.key.path });
         resolve({ size: { status: 'failed', reason: 'busy' }, nested: [] });
         return;
       }
-      const job: Job = { request, waiters: [waiter], worker: null, timer: null, last: { bytes: 0, approximate: false }, nested: new Set(), settled: false };
+      const job: Job = { request, waiters: [waiter], worker: null, timer: null, last: { bytes: 0, approximate: false }, nested: new Set(), settled: false, urgent };
       this.jobs.set(request.key.path, job);
-      if (this.running < MAX_RUNNING) this.start(job); else this.queue.push(job);
+      if (this.running < MAX_RUNNING) this.start(job); else this.enqueue(job);
     });
+  }
+
+  /** Adds `waiter` to `job`; an urgent waiter moves a queued non-urgent job up behind the other urgent ones. */
+  private join(job: Job, waiter: Waiter, urgent: boolean): void {
+    job.waiters.push(waiter);
+    const queued = this.queue.indexOf(job);
+    if (!urgent || job.urgent || queued < 0) return;
+    this.queue.splice(queued, 1);
+    job.urgent = true;
+    this.enqueue(job);
+  }
+
+  /** Queues `job`: urgent jobs after the urgent ones already waiting, others at the back. */
+  private enqueue(job: Job): void {
+    const firstCount = this.queue.findIndex((q) => !q.urgent);
+    const at = job.urgent && firstCount >= 0 ? firstCount : this.queue.length;
+    this.queue.splice(at, 0, job);
   }
 
   /** Cancels every request of `ticket`; returns how many requests were cancelled. */
@@ -158,16 +178,21 @@ export class SizePool {
   private settle(job: Job, result: SizeResult | null): void {
     if (job.settled) return;
     job.settled = true;
-    if (job.timer) clearTimeout(job.timer);
-    this.jobs.delete(job.request.key.path);
-    const queued = this.queue.indexOf(job);
-    if (queued >= 0) this.queue.splice(queued, 1);
-    if (job.worker) { void job.worker.terminate(); }
-    if (queued < 0) this.running--;
+    this.release(job);
     if (result && (result.status === 'ok' || result.status === 'partial')) this.save(job, result);
     const outcome: Outcome = { size: result ?? { status: 'cancelled' }, nested: [...job.nested] };
     for (const w of job.waiters) w.resolve(outcome);
     this.pump();
+  }
+
+  /** Takes `job` out of the pool: stops its timer and worker, and frees its queue place or running slot. */
+  private release(job: Job): void {
+    if (job.timer) clearTimeout(job.timer);
+    this.jobs.delete(job.request.key.path);
+    const queued = this.queue.indexOf(job);
+    if (queued >= 0) this.queue.splice(queued, 1);
+    if (job.worker) void job.worker.terminate();
+    if (queued < 0) this.running--;
   }
 
   private save(job: Job, snapshot: { bytes: number; approximate: boolean; partial: boolean; countedAt: number }): void {

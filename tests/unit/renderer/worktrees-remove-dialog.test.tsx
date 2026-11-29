@@ -244,13 +244,13 @@ describe('RemoveWorktreeDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('shows the scanning text and disables the buttons while a confirm runs', async () => {
+  it('shows the removing text and disables the buttons while a confirm runs', async () => {
     invoke.mockImplementation((channel: string) => channel === 'git:worktrees-remove-preview' ? Promise.resolve(preview()) : new Promise(() => {}));
     open();
     const btn = (await confirm()) as HTMLButtonElement;
     expect(screen.queryByRole('status')).toBeNull();
     fireEvent.click(btn);
-    expect((await screen.findByRole('status')).textContent).toBe(C.scanning);
+    expect((await screen.findByRole('status')).textContent).toBe(C.removing);
     expect(btn.disabled).toBe(true);
     expect((screen.getByRole('button', { name: C.cancel }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -292,6 +292,17 @@ describe('RemoveWorktreeDialog', () => {
     await waitFor(() => expect(removeCalls()).toHaveLength(2));
     expect(removeCalls()[0]).toMatchObject({ acknowledgedUnscanned: false });
     expect(removeCalls()[1]).toMatchObject({ acknowledgedUnscanned: true });
+  });
+
+  it('a loss confirm answered with needs-scan-confirm: the unscanned button sends the acknowledged loss and acknowledgedUnscanned', async () => {
+    const loss = { modified: 1, untracked: 2, unreachableCommits: false };
+    answer(preview(), { kind: 'needs-confirm', loss }, { kind: 'needs-scan-confirm' }, { kind: 'removed', deletedProjectIds: [] });
+    open();
+    fireEvent.click(await confirm());
+    fireEvent.click(await screen.findByTestId(ID.removeForce));
+    fireEvent.click(await screen.findByTestId(ID.unscannedConfirm));
+    await waitFor(() => expect(removeCalls()).toHaveLength(3));
+    expect(removeCalls()[2]).toMatchObject({ acknowledgedLoss: loss, acknowledgedUnscanned: true });
   });
 
   it('after Remove without checking, the loss step also sends acknowledgedUnscanned', async () => {

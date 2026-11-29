@@ -1747,8 +1747,11 @@ Rules:
   listed worktrees inside the folder, untracked `??` entries ending in `/`,
   and a walk for any `.git` below the top level that never follows a
   symlink. The walk is a `SizePool.scan` job with the size count's 60 s
-  limit; it runs for the preview (under the dialog's ticket) and again
-  right before git runs, so a repository made in between is still caught.
+  limit and goes to the front of the pool's queue; it runs for the preview
+  (under the dialog's ticket) and again at confirm, after which the shell,
+  nesting and loss checks run once more right before git. A repository
+  created inside an ignored folder after the walk has passed it can still
+  be deleted: no check and delete happen in one step.
   A walk that hits the limit needs `acknowledgedUnscanned`, sent only from
   the dialog's "Remove without checking" step; anything found always
   blocks. Uncommitted files, or commits on no branch in a detached

@@ -263,6 +263,30 @@ describe('SizePool.scan', () => {
     expect(await p.scan(req('/r/over'))).toEqual({ complete: false, nested: [] });
   });
 
+  it('starts ahead of size counts that were already waiting, scans first-come among themselves', async () => {
+    const p = pool();
+    void p.count(req('/r/a')); void p.count(req('/r/b'));
+    void p.count(req('/r/c')); void p.count(req('/r/d'));
+    void p.scan(req('/r/s1')); void p.scan(req('/r/s2'));
+    workers[0]!.done(1); await Promise.resolve();
+    workers[1]!.done(1); await Promise.resolve();
+    expect(workers.map((w) => w.data.root)).toEqual(['/r/a', '/r/b', '/r/s1', '/r/s2']);
+    workers[2]!.done(1); await Promise.resolve();
+    expect(workers.map((w) => w.data.root).at(-1)).toBe('/r/c');
+  });
+
+  it('moves a waiting count of the same folder to the front when a scan joins it', async () => {
+    const p = pool();
+    void p.count(req('/r/a')); void p.count(req('/r/b'));
+    void p.count(req('/r/c')); const d = p.count(req('/r/d', 'size'));
+    const scan = p.scan(req('/r/d', 'scan'));
+    workers[0]!.done(1); await Promise.resolve();
+    expect(workers.map((w) => w.data.root)).toEqual(['/r/a', '/r/b', '/r/d']);
+    workers[2]!.done(7);
+    expect(await scan).toEqual({ complete: true, nested: [] });
+    expect((await d).status).toBe('ok');
+  });
+
   it('ignores a nested message whose path is not a string', async () => {
     const p = pool();
     const r = p.scan(req('/r/a'));

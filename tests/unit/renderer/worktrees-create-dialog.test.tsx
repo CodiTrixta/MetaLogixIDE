@@ -165,6 +165,14 @@ describe('CreateWorktreeDialog', () => {
     expect(createCalls()).toEqual([]);
   });
 
+  it('Existing mode with a rejected branch list shows the no-free-branches text', async () => {
+    invoke.mockImplementation((channel: string) => channel === 'git:worktrees-branches' ? Promise.reject(new Error('boom')) : Promise.resolve({}));
+    open();
+    fireEvent.click(input(ID.modeExisting));
+    expect(await screen.findByText(C.noFreeBranches)).toBeTruthy();
+    expect(screen.queryByTestId(ID.branchSelect)).toBeNull();
+  });
+
   it('while creating, the form is disabled and cannot be sent twice', async () => {
     let finish: (v: CreateResult) => void = () => {};
     invoke.mockImplementation((channel: string) => channel === 'git:worktrees-create' ? new Promise((r) => { finish = r; }) : Promise.resolve({ branches: BRANCHES }));

@@ -44,7 +44,7 @@ function ConfirmButtons({ step, pending, remove }: { step: RemoveStep; pending: 
  * step warns of it and only its button sends `acknowledgedUnscanned`. A folder with a nested worktree or repository lists it and offers no
  * confirm; a preview that could not be read says so. `sizeBytes` is null while the size is not
  * known. A shell that started meanwhile is explained in place; a stale entry or git error toasts,
- * asks for a refresh (`onFinished(false)`) and closes. While a confirm runs (main checks the folder again, up to about a minute) the scanning text shows and the buttons are unavailable. A removal reports `onFinished(true)` so every
+ * asks for a refresh (`onFinished(false)`) and closes. While a confirm runs (main checks the folder again, then git deletes it; the renderer cannot tell the phases apart) the removing text shows and the buttons are unavailable; the preview's pending read shows the scanning text. A removal reports `onFinished(true)` so every
  * size is recounted. Esc, Cancel and the scrim send nothing.
  */
 export function RemoveWorktreeDialog({ projectId, entry, sizeBytes, onClose, onFinished }: Props): React.JSX.Element {
@@ -64,7 +64,7 @@ export function RemoveWorktreeDialog({ projectId, entry, sizeBytes, onClose, onF
         className="modal-sheet w-full min-w-0 max-w-md max-h-full overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-[--accent] p-5 space-y-4 text-base text-[--text]">
         <h2 id={titleId} className="font-semibold">{titleOf(step)}</h2>
         <RemoveWorktreeBody step={step} entry={entry} sizeBytes={sizeBytes} />
-        {pending && step.kind !== 'loading' && <p role="status" className="text-[--text-muted]">{COPY.scanning}</p>}
+        {pending && step.kind !== 'loading' && <p role="status" className="text-[--text-muted]">{COPY.removing}</p>}
         {blocked && <p role="alert" className="text-[--danger]">{blocked}</p>}
         <div className="flex flex-wrap items-center justify-end gap-3">
           <button type="button" onClick={onClose} disabled={pending} className={`${BUTTON} bg-[--panel-strong]`}>{COPY.cancel}</button>

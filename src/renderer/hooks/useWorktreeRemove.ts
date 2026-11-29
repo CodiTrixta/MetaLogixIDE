@@ -40,7 +40,7 @@ function toastEnd(r: RemoveResult, name: string): boolean {
  * The remove dialog's flow for one worktree. It reads the preview once (a rejected read becomes the
  * `failed` step and leaves the list alone; only a `stale` answer toasts and asks for a refresh).
  * `remove(null, false)` is the first confirm; `remove(loss, false)` the loss step's confirm, which
- * sends the exact loss that step showed; `remove(null, true)` is the unscanned step's confirm, shown
+ * sends the exact loss that step showed; `remove(null, true)` is the unscanned step's confirm (it re-sends the last loss the user acknowledged, so a loss confirm answered with `needs-scan-confirm` does not lose it), shown
  * when the nested-repository scan did not finish or main answers `needs-scan-confirm`, and once
  * pressed every later request in the same dialog also sends `acknowledgedUnscanned: true`. A
  * `needs-confirm` answer (also from the loss step, when the loss grew) shows the loss step with the
@@ -58,6 +58,7 @@ export function useWorktreeRemove({ projectId, entry, onClose, onFinished }: Opt
   const [blocked, setBlocked] = useState<string | null>(null);
   const [ticket] = useState(newTicket);
   const unscannedAck = useRef(false);
+  const lossAck = useRef<LossSummary | null>(null);
   const handlers = useRef({ onClose, onFinished });
   handlers.current = { onClose, onFinished };
   const finish = (recount: boolean): void => { handlers.current.onFinished(recount); handlers.current.onClose(); };
@@ -74,8 +75,9 @@ export function useWorktreeRemove({ projectId, entry, onClose, onFinished }: Opt
     setPending(true);
     setBlocked(null);
     unscannedAck.current ||= acknowledgedUnscanned;
+    lossAck.current = acknowledgedLoss ?? lossAck.current;
     try {
-      if (applyReply(await api.invoke('git:worktrees-remove', { projectId, path: entry.path, acknowledgedLoss, acknowledgedUnscanned: unscannedAck.current }))) return;
+      if (applyReply(await api.invoke('git:worktrees-remove', { projectId, path: entry.path, acknowledgedLoss: lossAck.current, acknowledgedUnscanned: unscannedAck.current }))) return;
     } catch (e) {
       toast(messageOf(e), { kind: 'error' });
     }

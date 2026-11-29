@@ -33,6 +33,7 @@ export interface WalkFs {
 /** A size so far, or the final one. */
 export interface WalkProgress { bytes: number; approximate: boolean }
 
+/** One walk: the folder to count, the nested worktrees to skip, the platform for path rules, the progress and nested-repository callbacks, and test seams for the file system (real one when omitted), the progress interval and the clock. */
 export interface WalkOptions {
   root: string;
   /** Absolute paths to skip entirely (nested worktrees), as git lists them. */
