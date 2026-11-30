@@ -3,12 +3,17 @@
  * user's own files first and then define the `claude`/`codex`/`opencode` functions. Only a plain shell
  * (`[shell]` or `[shell, -l]`, shell basename `zsh` or `bash`) on a non-Windows platform, with the bus
  * up and the `agent_bus_shell_integration` setting on, is rewritten; every other launch is returned
- * as the same object. zsh keeps its argv and gets `ZDOTDIR` plus `METAIDE_USER_ZDOTDIR`; bash gets
- * `--init-file` in place of `-l`, plus `METAIDE_BASH_LOGIN=1` when `-l` was asked for.
+ * as the same object. zsh keeps its argv and gets `ZDOTDIR` plus `METAIDE_USER_ZDOTDIR`. A non-login
+ * bash gets `--init-file`. A login bash gets `--posix` in place of `-l`, with `ENV` pointing at the
+ * init file, `METAIDE_BASH_LOGIN=posix` and the user's own `ENV` in `METAIDE_BASH_USER_ENV`, so bash
+ * skips the system bashrc it would otherwise read before the init file; when posix mode would change
+ * the shell (an exported function it cannot import, or an init path `$ENV` expansion would alter) it
+ * falls back to `--init-file` with `METAIDE_BASH_LOGIN=1`. Reads `process.env`; no other I/O.
  */
 import { posix } from 'node:path';
 import type { ResolvedLaunch } from '@main/domain/launch';
 import type { BusPaths, ShellLaunchRewriter, ShellRewriteContext } from '../contract';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV } from './bash';
 import { ZDOTDIR_UNSET } from './zsh';
 
 type PlainShell = { bin: string; kind: 'zsh' | 'bash'; login: boolean };
@@ -35,11 +40,48 @@ function zshLaunch(launch: ResolvedLaunch, paths: BusPaths): ResolvedLaunch {
   };
 }
 
+/** bash's special builtins: posix mode refuses to import an exported function of one of these names. */
+const SPECIAL_BUILTINS = new Set(['break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly', 'return', 'set', 'shift', 'source', 'times', 'trap', 'unset']);
+const EXPORTED_FUNCTION = /^BASH_FUNC_(.*)%%$/;
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The environment the shell will see: the launch env wins over the inherited one. */
+function shellEnv(launch: ResolvedLaunch): Record<string, string | undefined> {
+  return { ...process.env, ...launch.env };
+}
+
+/**
+ * True when `bash --posix` with `ENV` would start the same shell as plain `bash -l`: every exported
+ * function can be imported in posix mode, and bash's expansion of `$ENV` leaves the init path as is.
+ */
+function posixLoginIsFaithful(env: Record<string, string | undefined>, initPath: string): boolean {
+  if (/[$`\\]/.test(initPath)) return false;
+  return Object.keys(env).every((key) => {
+    const name = EXPORTED_FUNCTION.exec(key)?.[1];
+    return name === undefined || (IDENTIFIER.test(name) && !SPECIAL_BUILTINS.has(name));
+  });
+}
+
+function bashPosixLogin(launch: ResolvedLaunch, bin: string, paths: BusPaths, userEnv: string | undefined): ResolvedLaunch {
+  return {
+    ...launch,
+    argv: [bin, '--posix'],
+    env: {
+      ...launch.env,
+      [BASH_LOGIN_ENV]: BASH_POSIX_LOGIN,
+      ENV: paths.bashInit,
+      ...(userEnv === undefined ? {} : { [BASH_USER_ENV]: userEnv }),
+    },
+  };
+}
+
 function bashLaunch(launch: ResolvedLaunch, paths: BusPaths, shell: PlainShell): ResolvedLaunch {
+  const env = shellEnv(launch);
+  if (shell.login && posixLoginIsFaithful(env, paths.bashInit)) return bashPosixLogin(launch, shell.bin, paths, env.ENV);
   return {
     ...launch,
     argv: [shell.bin, '--init-file', paths.bashInit],
-    env: shell.login ? { ...launch.env, METAIDE_BASH_LOGIN: '1' } : { ...launch.env },
+    env: shell.login ? { ...launch.env, [BASH_LOGIN_ENV]: '1' } : { ...launch.env },
   };
 }
 

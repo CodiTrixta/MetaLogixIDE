@@ -3,6 +3,7 @@ import { busPaths, type ShellRewriteContext } from '@main/agent-bus/contract';
 import type { ResolvedLaunch } from '@main/domain/launch';
 import { rewriteShellLaunch } from '@main/agent-bus/shell-integration/shell-launch';
 import { ZDOTDIR_UNSET } from '@main/agent-bus/shell-integration/zsh';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV } from '@main/agent-bus/shell-integration/bash';
 
 const paths = busPaths('/home/u s');
 const ctx = (over: Partial<ShellRewriteContext> = {}): ShellRewriteContext => ({
@@ -69,10 +70,59 @@ describe('rewriteShellLaunch — zsh', () => {
 });
 
 describe('rewriteShellLaunch — bash', () => {
-  it('a login bash gets --init-file and METAIDE_BASH_LOGIN', () => {
+  beforeEach(() => {
+    vi.stubEnv('ENV', undefined);
+  });
+
+  it('a login bash starts in posix mode with ENV pointing at the init file, so bash skips its system bashrc', () => {
     const out = rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx());
+    expect(out.argv).toEqual(['/bin/bash', '--posix']);
+    expect(out.env).toEqual({ KEEP: '1', [BASH_LOGIN_ENV]: BASH_POSIX_LOGIN, ENV: paths.bashInit });
+  });
+
+  it('keeps an inherited ENV for the init file to put back', () => {
+    vi.stubEnv('ENV', '/home/u s/.shrc');
+    const out = rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx());
+    expect(out.env.ENV).toBe(paths.bashInit);
+    expect(out.env[BASH_USER_ENV]).toBe('/home/u s/.shrc');
+  });
+
+  it('prefers an ENV from the launch env, and keeps an empty one as empty', () => {
+    vi.stubEnv('ENV', '/inherited');
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l'], { ENV: '/project' }), ctx()).env[BASH_USER_ENV]).toBe('/project');
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l'], { ENV: '' }), ctx()).env[BASH_USER_ENV]).toBe('');
+  });
+
+  it('sets no user-ENV marker when there was no ENV', () => {
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx()).env).not.toHaveProperty(BASH_USER_ENV);
+  });
+
+  it.each([
+    ['a hyphenated name', 'BASH_FUNC_my-fn%%'],
+    ['a dotted name', 'BASH_FUNC_a.b%%'],
+    ['a name starting with a digit', 'BASH_FUNC_1x%%'],
+    ['a special builtin', 'BASH_FUNC_eval%%'],
+    ['another special builtin', 'BASH_FUNC_source%%'],
+  ])('falls back to --init-file when the env exports a function posix mode cannot import (%s)', (_label, key) => {
+    const out = rewriteShellLaunch(launch(['/bin/bash', '-l'], { KEEP: '1', [key]: '() { :; }' }), ctx());
     expect(out.argv).toEqual(['/bin/bash', '--init-file', paths.bashInit]);
-    expect(out.env).toEqual({ KEEP: '1', METAIDE_BASH_LOGIN: '1' });
+    expect(out.env).toEqual({ KEEP: '1', [key]: '() { :; }', [BASH_LOGIN_ENV]: '1' });
+  });
+
+  it('also falls back for such a function in the inherited env', () => {
+    vi.stubEnv('BASH_FUNC_my-fn%%', '() { :; }');
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx()).argv).toEqual(['/bin/bash', '--init-file', paths.bashInit]);
+  });
+
+  it('stays in posix mode for exported functions posix mode can import', () => {
+    const env = { KEEP: '1', 'BASH_FUNC_ok_fn9%%': '() { :; }', 'BASH_FUNC_cd%%': '() { :; }', BASH_FUNC_X: 'not a function' };
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l'], env), ctx()).argv).toEqual(['/bin/bash', '--posix']);
+  });
+
+  it.each(['/home/a$b', '/home/a`b', '/home/a\\b'])('falls back to --init-file when the init path (%s) would be expanded as ENV', (home) => {
+    const odd = busPaths(home);
+    const out = rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx({ paths: odd }));
+    expect(out.argv).toEqual(['/bin/bash', '--init-file', odd.bashInit]);
   });
 
   it('a non-login bash gets --init-file without the login flag', () => {

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { busPaths, CODEX_BUS_ARGS, CLAUDE_BUS_ARGS, type BusPaths } from '@main/agent-bus/contract';
 import { rewriteShellLaunch } from '@main/agent-bus/shell-integration/shell-launch';
 import { shellIntegrationFiles } from '@main/agent-bus/shell-integration/files';
+import { opencodeArgv } from '@main/agent-bus/integrations/opencode-config';
 
 const BUS_URL = 'http://127.0.0.1:4242/mcp';
 const OURS = ['claude', 'codex', 'opencode'];
@@ -107,7 +108,9 @@ const ZSH_DUMP = [
 
 const BASH_DUMP = [
   'echo "status=$?"',
-  'echo "PS1=$PS1"', 'echo "PATH=$PATH"', 'echo "PROMPT_COMMAND=${PROMPT_COMMAND[*]-}"',
+  'echo "PS1=$PS1"', 'echo "PATH=$PATH"', 'declare -p PROMPT_COMMAND 2>/dev/null || echo "PROMPT_COMMAND unset"',
+  'echo "HISTFILE=${HISTFILE-<unset>} MAILCHECK=${MAILCHECK-<unset>} ENV=${ENV-<unset>}"',
+  'echo --complete', 'complete -p | LC_ALL=C sort',
   'echo --env', 'env | LC_ALL=C sort',
   'echo --alias', 'alias',
   'echo --functions', 'declare -F',
@@ -299,6 +302,49 @@ describe.skipIf(BASH === null)(`bash parity (${BASH ?? 'bash not on PATH: skippe
     expect(a.stdout).toContain(`status=${code}\n`);
     expect(b.stdout).toContain(`status=${code}\n`);
   });
+
+  /** The startup files bash ran, in order (consecutive repeats collapsed), without our own init file. */
+  const sourcedFiles = (r: Run, fx: Fixture): string[] => [...r.stderr.matchAll(/^\++<([^>]*)>/gm)]
+    .map((m) => m[1] as string)
+    .filter((f) => f !== '' && !f.startsWith(fx.paths.root))
+    .filter((f, i, all) => f !== all[i - 1]);
+  const traced = { PS4: '+<${BASH_SOURCE-}> ' };
+
+  it.each([true, false])('B3: runs the system and user startup files in the same order as plain bash (login %s)', (login) => {
+    const fx = fixture({ '.bash_profile': '[ -r ~/.bashrc ] && . ~/.bashrc\n', '.bashrc': echo('bashrc') });
+    const env = { ...baseEnv(fx, { TERM: 'xterm-256color', ...traced }), ...busEnv(fx) };
+    const a = run(login ? [bash, '-l', '-i', '-x', '-c', 'true'] : [bash, '-i', '-x', '-c', 'true'], env, fx.home);
+    const launch = rewriteShellLaunch({ argv: login ? [bash, '-l'] : [bash], env, cwd: fx.home, variant: 'first' },
+      { paths: fx.paths, baseUrl: BUS_URL, platform: 'linux', enabled: true });
+    const b = run([...launch.argv, '-i', '-x', '-c', 'true'], launch.env, fx.home);
+    expect(sourcedFiles(a, fx)).toContain(join(fx.home, '.bashrc'));
+    expect(sourcedFiles(b, fx)).toEqual(sourcedFiles(a, fx));
+  });
+
+  it('B3: an rc that assigns PROMPT_COMMAND as a plain value ends with the same PROMPT_COMMAND, completions and env', () => {
+    const fx = fixture({
+      '.bash_profile': '[ -r ~/.bashrc ] && . ~/.bashrc\n',
+      '.bashrc': ['PROMPT_COMMAND="e2e_pc"', 'e2e_pc() { :; }', 'set -o noclobber', 'export E2E_BASHRC=1', ''].join('\n'),
+    });
+    const { b } = compare(bash, fx, BASH_DUMP, { env: { TERM: 'xterm-256color' } });
+    expect(b.stdout).toMatch(/^declare -a PROMPT_COMMAND=\(\[0\]="e2e_pc"/m);
+    expect(b.stdout).toContain(`HISTFILE=${fx.home}/.bash_history MAILCHECK=60 ENV=<unset>\n`);
+  });
+
+  it('a user ENV, HISTFILE and MAILCHECK from the environment are kept', () => {
+    const fx = fixture({ '.bash_profile': echo('bash_profile') });
+    const env = { ENV: `${fx.home}/.shrc`, HISTFILE: `${fx.home}/hist`, MAILCHECK: '7' };
+    const { b } = compare(bash, fx, BASH_DUMP, { env });
+    expect(b.stdout).toContain(`HISTFILE=${fx.home}/hist MAILCHECK=7 ENV=${fx.home}/.shrc\n`);
+  });
+
+  it('an exported function posix mode cannot import is still imported (falls back to --init-file)', () => {
+    const fx = fixture({ '.bash_profile': echo('bash_profile') });
+    const env = { 'BASH_FUNC_my-fn%%': '() {  echo mine\n}', 'BASH_FUNC_ok_fn%%': '() {  echo ok\n}' };
+    const { a, b } = compare(bash, fx, `${BASH_DUMP}; my-fn; ok_fn`, { env });
+    expect(a.stdout).toContain('mine\nok\n');
+    expect(b.stderr).not.toContain('error importing');
+  });
 });
 
 describe.each([['zsh', ZSH], ['bash', BASH]] as const)('%s agent functions', (label, shellPath) => {
@@ -320,17 +366,24 @@ describe.each([['zsh', ZSH], ['bash', BASH]] as const)('%s agent functions', (la
   it.skipIf(shellPath === null)('opencode gets OPENCODE_CONFIG for that command only, and --standalone per the argv rule', () => {
     const fx = fixture({});
     const script = (a: string): string => `opencode ${a}; echo "after[\${OPENCODE_CONFIG-<unset>}]"`;
-    const cases: Array<[string, string[]]> = [
-      ['', ['--standalone']],
-      ['run hi', ['--standalone', 'run', 'hi']],
-      ['--model x', ['--standalone', '--model', 'x']],
-      ['service status', ['service', 'status']],
-      ['mcp list', ['mcp', 'list']],
-      ['""', ['']],
+    const cases: Array<[string, string[], string[]]> = [
+      ['', [], ['--standalone']],
+      ['run hi', ['run', 'hi'], ['--standalone', 'run', 'hi']],
+      ['--model x', ['--model', 'x'], ['--standalone', '--model', 'x']],
+      ['.', ['.'], ['--standalone', '.']],
+      ['"$HOME/my proj" --continue', [`${fx.home}/my proj`, '--continue'], ['--standalone', `${fx.home}/my proj`, '--continue']],
+      ['myproj', ['myproj'], ['--standalone', 'myproj']],
+      ['service status', ['service', 'status'], ['service', 'status']],
+      ['mcp list', ['mcp', 'list'], ['mcp', 'list']],
+      ['models', ['models'], ['models']],
+      ['--standalone run x', ['--standalone', 'run', 'x'], ['--standalone', 'run', 'x']],
+      ['run x --standalone', ['run', 'x', '--standalone'], ['run', 'x', '--standalone']],
+      ['""', [''], ['--standalone', '']],
     ];
-    for (const [argv, expected] of cases) {
-      const out = integrated(shell, fx, script(argv)).stdout;
-      expect(args(out, 'opencode'), argv).toEqual(expected);
+    for (const [line, typed, expected] of cases) {
+      const out = integrated(shell, fx, script(line)).stdout;
+      expect(args(out, 'opencode'), line).toEqual(expected);
+      expect(opencodeArgv(['opencode', ...typed]).slice(1), `launch setting agrees on: ${line}`).toEqual(expected);
       expect(cfgOf(out, 'opencode')).toBe(fx.paths.opencodeConfig);
       expect(out).toContain('after[<unset>]');
     }
@@ -371,12 +424,12 @@ describe.each([['zsh', ZSH], ['bash', BASH]] as const)('%s agent functions', (la
     expect(existsSync(fx.skipFile)).toBe(false);
   });
 
-  it.skipIf(shellPath === null)('leaves no helper variables or functions behind', () => {
+  it.skipIf(shellPath === null)('leaves no helper variables or functions behind, also after an opencode call', () => {
     const fx = fixture({});
     const probe = label === 'zsh'
       ? 'print -rl -- ${(k)parameters} | grep -i metaide; print -rl -- ${(k)functions} | grep -i metaide; true'
       : 'compgen -v | grep -i metaide | grep -v "^METAIDE_BUS_"; compgen -A function | grep -i metaide; true';
-    const out = integrated(shell, fx, probe).stdout.split('\n').filter((l) => l && !/^METAIDE_BUS_(URL|TOKEN|ROOT|SKIP_FILE)$/.test(l));
+    const out = integrated(shell, fx, `opencode . >/dev/null; ${probe}`).stdout.split('\n').filter((l) => l && !/^METAIDE_BUS_(URL|TOKEN|ROOT|SKIP_FILE)$/.test(l));
     expect(out).toEqual([]);
   });
 

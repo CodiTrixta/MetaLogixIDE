@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentFunctions } from '@main/agent-bus/shell-integration/functions';
-import { bashInitFile } from '@main/agent-bus/shell-integration/bash';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV, bashInitFile } from '@main/agent-bus/shell-integration/bash';
 
 const text = bashInitFile();
 const at = (needle: string): number => {
@@ -45,5 +45,47 @@ describe('bash init file', () => {
   it('sources user files at top level, not inside a function', () => {
     const before = text.slice(0, at('.bashrc'));
     expect(before).not.toMatch(/\(\)\s*\{|\bfunction\b/);
+  });
+
+  describe('a login shell started in posix mode (so bash skips its system bashrc)', () => {
+    const posixStart = (): number => at(`if [ "$${BASH_LOGIN_ENV}" = ${BASH_POSIX_LOGIN} ]; then`);
+
+    it('leaves posix mode before /etc/profile runs, and only on the posix route', () => {
+      const start = posixStart();
+      expect(start).toBeGreaterThan(at('if [ -n "${METAIDE_BASH_LOGIN-}" ]; then'));
+      for (const line of ['unset POSIXLY_CORRECT', 'set +o posix', 'shopt -u inherit_errexit 2>/dev/null']) {
+        expect(at(line), line).toBeGreaterThan(start);
+        expect(at(line), line).toBeLessThan(at('/etc/profile'));
+      }
+    });
+
+    it('puts back the user ENV, or unsets ours, before /etc/profile runs', () => {
+      const restore = at(`if [ -n "\${${BASH_USER_ENV}+x}" ]; then ENV=$${BASH_USER_ENV}; unset ${BASH_USER_ENV}; else unset ENV; fi`);
+      expect(restore).toBeGreaterThan(posixStart());
+      expect(restore).toBeLessThan(at('/etc/profile'));
+    });
+
+    it.each([['HISTFILE', 'HISTFILE="$HOME/.bash_history"'], ['MAILCHECK', 'MAILCHECK=60']])(
+      'resets %s to the bash default unless it came from the environment', (name, assign) => {
+        const line = at(`case $(declare -p ${name} 2>/dev/null) in 'declare -'*'x ${name}='*) ;; *) ${assign} ;; esac`);
+        expect(line).toBeGreaterThan(posixStart());
+        expect(line).toBeLessThan(at('/etc/profile'));
+      },
+    );
+
+    it('clears the login marker after reading it and before any user file', () => {
+      const marker = at('unset METAIDE_BASH_LOGIN');
+      expect(marker).toBeGreaterThan(posixStart());
+      expect(marker).toBeLessThan(at('/etc/profile'));
+    });
+  });
+
+  it('uses no bash-4-or-later syntax, so macOS bash 3.2 can read it', () => {
+    const bash4 = [/\$\{[A-Za-z_]+@[A-Za-z]\}/, /\$\{[A-Za-z_]+(,,|\^\^)\}/, /declare -[gAn]/, /\bmapfile\b|\breadarray\b/, /;;&|;&/, /&>>|\|&/, /\bcoproc\b/];
+    for (const bad of bash4) expect(text).not.toMatch(bad);
+  });
+
+  it('is static: the same text on every call', () => {
+    expect(bashInitFile()).toBe(text);
   });
 });

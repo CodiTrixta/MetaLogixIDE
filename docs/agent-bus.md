@@ -192,11 +192,22 @@ permission rules, because opencode's default policy already allows the
 tools.
 
 metaIDE also adds `--standalone` when opencode starts a session: with no
-arguments, with a first argument that is a flag, or with `run`
+arguments, with a first argument that is a flag, with `run`, or with a
+project folder such as `opencode .` or `opencode ~/proj`
 (`opencodeNeedsStandalone` in `contract.ts`). Without `--standalone`, opencode can send the
 session to its shared background service. That service does not see the
 shell's environment, so it does not get the tools (spike, surprise 2).
-Other subcommands, such as `opencode mcp list`, are not changed.
+
+The rule needs no file system check. opencode reads any first word that is
+not one of its subcommands as the folder to open, so metaIDE treats every
+such word as a folder. The subcommands come from `opencode --help` of
+opencode 2.4.3 (`OPENCODE_PASSTHROUGH_SUBCOMMANDS` in `contract.ts`). They are
+not changed, for example `opencode mcp list` or `opencode models`. `mini` is
+one of them, so `opencode mini` does not get the tools.
+
+metaIDE puts `--standalone` right after `opencode`, for example
+`opencode --standalone run "hello"`. It does not add it a second time if you
+typed it yourself.
 
 ### When you set `OPENCODE_CONFIG` yourself
 
@@ -252,33 +263,54 @@ new-user setup wizard (`zsh-newuser-install`).
 
 ### bash
 
-1. metaIDE starts `bash --init-file ~/.metaide/agent-bus/shell/bash/init.bash`.
-   bash ignores `--init-file` for a login shell, so metaIDE removes `-l`. It
-   sets `METAIDE_BASH_LOGIN=1` when you asked for a login shell.
-2. For a login shell, the init file runs `/etc/profile` and then the first
-   readable file of `~/.bash_profile`, `~/.bash_login` and `~/.profile`.
-   For other shells it runs `~/.bashrc`.
-3. The init file then defines the agent functions and gives back the exit
+Some distributions build bash so that it reads a system bashrc
+(`/etc/bash.bashrc` on Arch Linux and Debian) before any `--init-file`.
+For a login shell, `/etc/profile` reads that file again later. To keep plain
+bash's order, metaIDE starts the two kinds of shell in different ways
+(`bashLaunch` in `src/main/agent-bus/shell-integration/shell-launch.ts`):
+
+1. A shell without `-l` starts as
+   `bash --init-file ~/.metaide/agent-bus/shell/bash/init.bash`. bash reads
+   the system bashrc and then the init file, which runs `~/.bashrc`. This is
+   the same order as plain `bash`.
+2. A login shell (`-l`) starts as `bash --posix`, with `ENV` set to the init
+   file and `METAIDE_BASH_LOGIN=posix`. In posix mode bash reads only the file
+   in `ENV`, so it skips the system bashrc. Your own `ENV`, if any, is kept in
+   `METAIDE_BASH_USER_ENV`.
+3. The init file turns posix mode off first. It puts back what posix mode
+   changed: `ENV`, `POSIXLY_CORRECT`, `shopt inherit_errexit`, and the
+   defaults of `HISTFILE` (`~/.bash_history`) and `MAILCHECK` (60), unless
+   these two came from the environment.
+4. It then runs `/etc/profile` (which reads the system bashrc where the
+   distribution does that) and the first readable file of
+   `~/.bash_profile`, `~/.bash_login` and `~/.profile`. This is the same
+   order as plain `bash -l`.
+5. The init file then defines the agent functions and gives back the exit
    status of your files.
+
+So `PROMPT_COMMAND`, the prompt, `PATH`, the environment, aliases,
+functions, completions and `shopt` options are the same as in the same bash
+without metaIDE. Bash completion loads once.
 
 Known differences for bash:
 
 - `shopt login_shell` is off, and `$0` is `bash`, also when you asked for a
   login shell (module docblock of `src/main/agent-bus/shell-integration/bash.ts`).
-- Some distributions build bash so that it reads `/etc/bash.bashrc` before
-  the init file (Arch Linux does this). For a login shell, the init file
-  then runs `/etc/profile`, which can read `/etc/bash.bashrc` a second
-  time. So the distribution's `PROMPT_COMMAND` entries are already set when
-  your own files run. If your rc file assigns `PROMPT_COMMAND` as a plain
-  value (for example `PROMPT_COMMAND="my_hook"`), it replaces the first
-  entry, which can be the distribution's entry that sets the terminal title.
-  The terminal title can then stop updating in metaIDE bash shells on such
-  systems. zsh is not affected. To keep the title, add to the list instead
-  of replacing it (`PROMPT_COMMAND+=("my_hook")`, or
-  `PROMPT_COMMAND+=";my_hook"` for a plain string), or turn the shell
-  integration off (see [Turn the shell integration off](#turn-the-shell-integration-off)).
-  Bash completion can also load two times. On the test machine this added
-  about 11 ms to the start of bash (measured on an Arch Linux machine).
+- In two rare cases a login shell falls back to `--init-file` with
+  `METAIDE_BASH_LOGIN=1`, because posix mode would change the shell:
+  - the environment exports a bash function that posix mode cannot import,
+    such as one named `my-fn` or `eval`;
+  - the init file's path contains `$`, `` ` `` or `\`, which bash would
+    expand in `ENV`.
+
+  The fallback has the old order: the system bashrc runs before
+  `/etc/profile` and again from it. If your rc file then assigns
+  `PROMPT_COMMAND` as a plain value (`PROMPT_COMMAND="my_hook"`), it
+  replaces the distribution's first entry, such as the one that sets the
+  terminal title. Add to the list instead (`PROMPT_COMMAND+=("my_hook")`)
+  to avoid this.
+- If `POSIXLY_CORRECT` is set in the environment, plain bash runs in posix
+  mode, but the metaIDE login shell turns posix mode off.
 
 ### The agent functions
 
