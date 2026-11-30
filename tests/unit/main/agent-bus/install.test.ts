@@ -37,7 +37,12 @@ function fakeServices() {
       append: vi.fn(async () => ({ entry: { id: 'e1' } })),
       list: vi.fn(async () => ({ entries: [] })),
     },
-    intent: { set: vi.fn(() => 'set') },
+    intent: { set: vi.fn(() => 'set'), addProject: vi.fn() },
+    projects: {
+      get: vi.fn((id: number) =>
+        id === 7 ? { id: 7, path: '/projects/seven', name: 'seven' } : null,
+      ),
+    },
     feedbackLimiter: { check: vi.fn(() => ({ ok: true, retryAfterMs: 0 })), record: vi.fn() },
     settings: { get: vi.fn(() => true) },
     shells: {
@@ -307,7 +312,115 @@ describe('running service', () => {
     expect(stopped.baseUrl()).toBeNull();
     expect(f.services.ptyManager.listenerCount('spawn')).toBe(0);
     expect(f.services.ptyManager.listenerCount('exit')).toBe(0);
+    expect(f.services.ptyManager.listenerCount('status-exit')).toBe(0);
     expect(f.unsubscribe).toHaveBeenCalled();
     await expect(post(`${url}/claude`, 'x', {})).rejects.toThrow(/ECONNREFUSED/);
+  });
+});
+
+describe('fix round', () => {
+  it('B1: set_status works for a project opened after the intent watcher started', async () => {
+    const { mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { startIntentWatcher } = await import('@main/chat/intent-watcher');
+    const dir = mkdtempSync(join(tmpdir(), 'bus-late-project-'));
+    const changed: unknown[] = [];
+    const intent = startIntentWatcher({ projects: [], onChanged: (p) => changed.push(p) });
+    const f = fakeServices();
+    Object.assign(f.services, {
+      intent,
+      projects: { get: (id: number) => (id === 7 ? { id: 7, path: dir, name: 'late' } : null) },
+    });
+    handle = await installAgentBus(f.asServices, { ...fileOps(), env: {} });
+    const { token } = handle!.issue(SHELL);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'g', agent: 'claude' });
+    const url = `${handle!.baseUrl()}/claude`;
+    const first = await post(url, token, toolCall('set_status', { text: 'late project' }), MODERN);
+    expect(first.json.result?.content[0]?.text).toBe('status set');
+    const again = await post(url, token, toolCall('set_status', { text: 'second' }), MODERN);
+    expect(again.json.result?.content[0]?.text).toBe('status set');
+    expect(changed).toHaveLength(2);
+    expect(intent.list(7).map((u) => u.text)).toEqual(['second']);
+    intent.stop();
+  });
+
+  it('B1: a project metaIDE does not know is still refused', async () => {
+    const f = fakeServices();
+    f.services.intent.set.mockReturnValue('unknown-project');
+    handle = await installAgentBus(f.asServices, { ...fileOps(), env: {} });
+    const shell = { projectId: 99, shellIndex: 0 };
+    const { token } = handle!.issue(shell);
+    f.services.ptyManager.emit('spawn', { ...shell, pid: 1, generation: 'g', agent: 'claude' });
+    const reply = await post(
+      `${handle!.baseUrl()}/claude`,
+      token,
+      toolCall('set_status', { text: 'x' }),
+      MODERN,
+    );
+    expect(reply.json.result?.isError).toBe(true);
+    expect(f.services.intent.addProject).not.toHaveBeenCalled();
+  });
+
+  it('O1: the token stops working as soon as the shell is asked to stop (status-exit), before the PTY exits', async () => {
+    const f = fakeServices();
+    const ops = fileOps();
+    handle = await installAgentBus(f.asServices, { ...ops, env: {} });
+    const { token } = handle!.issue(SHELL);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'gen-1', agent: null });
+    const url = `${handle!.baseUrl()}/codex`;
+    expect((await post(url, token, toolCall('read_chat', {}), MODERN)).status).toBe(200);
+    const skip = handle!.skipFilePath(SHELL);
+    f.services.ptyManager.emit('status-exit', {
+      ...SHELL,
+      pid: 1,
+      generation: 'gen-1',
+      agent: null,
+    });
+    expect((await post(url, token, toolCall('read_chat', {}), MODERN)).status).toBe(401);
+    expect(ops.removeFile).toHaveBeenCalledWith(skip);
+    f.services.ptyManager.emit('exit', { ...SHELL, generation: 'gen-1', code: 0 });
+    expect(ops.removeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('B2: subscriptions/listen answers with headers at once over real HTTP', async () => {
+    const f = fakeServices();
+    handle = await installAgentBus(f.asServices, { ...fileOps(), env: {} });
+    const { token } = handle!.issue(SHELL);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'g', agent: 'claude' });
+    const u = new URL(`${handle!.baseUrl()}/claude`);
+    const started = Date.now();
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: `Bearer ${token}`,
+            ...MODERN,
+          },
+        },
+        (res) => {
+          resolve(res.statusCode ?? 0);
+          req.destroy();
+        },
+      );
+      req.on('error', (err) => (req.destroyed ? undefined : reject(err)));
+      req.setTimeout(1500, () => reject(new Error('no response headers within 1.5 s')));
+      req.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'subscriptions/listen',
+          params: { notifications: { toolsListChanged: true }, _meta: META },
+        }),
+      );
+    });
+    expect(status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

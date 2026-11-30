@@ -22,6 +22,7 @@ export interface BusHttpLimits {
   maxConnections: number;
 }
 
+/** The plan's gate limits: 64 KiB bodies, 20 requests/s per shell, 10 s request and 5 s header timeouts, 64 connections. */
 export const DEFAULT_BUS_LIMITS: BusHttpLimits = {
   maxBodyBytes: 64 * 1024,
   requestsPerSecond: 20,
@@ -30,6 +31,7 @@ export const DEFAULT_BUS_LIMITS: BusHttpLimits = {
   maxConnections: 64,
 };
 
+/** What the gate needs: token resolution, the handler for admitted requests, and optional limit and clock overrides. */
 export interface BusHttpDeps {
   /** Maps a presented bearer token to its live shell, or null. */
   resolve(token: string | null): BusShellKey | null;
@@ -44,6 +46,7 @@ export interface BusHttpDeps {
   now?: () => number;
 }
 
+/** A listening gate: its port, base URL and node server, and `close` to stop it and drop open connections. */
 export interface BusHttpServer {
   port: number;
   /** `http://127.0.0.1:<port>/mcp`; each agent's route is `<baseUrl>/<family>`. */

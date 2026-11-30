@@ -550,7 +550,7 @@ export function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-/** The nudge metaIDE used to type into agent shells (src/main/chat/onboard.ts before 1c12e64). */
+/** The nudge metaIDE used to type into agent shells (removed from the app before this feature landed). */
 export const NUDGE_MARKERS = ['metaIDE just updated the "metaIDE chat bus" section', 'Please re-read that section', '# metaide-chat-bus@'];
 
 export function nudgeHits(output: string): string[] {

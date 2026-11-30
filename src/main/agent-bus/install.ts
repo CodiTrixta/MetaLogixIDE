@@ -9,6 +9,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { app } from 'electron';
 import log from 'electron-log/main';
 import type { Services } from '../services';
+import type { IntentWatcher } from '../chat/intent-watcher';
 import {
   BUS_FAIL_ENV,
   busPaths,
@@ -53,13 +54,29 @@ function readIfPresent(path: string): string | null {
   }
 }
 
+/**
+ * The intent watcher as the tools see it: a project metaIDE knows but opened after the watcher started is added
+ * (idempotently) before its first `set`, so set_status works in every local project.
+ */
+function projectIntent(services: Services): Pick<IntentWatcher, 'set'> | undefined {
+  const intent = services.intent;
+  if (!intent) return undefined;
+  return {
+    set(projectId, input) {
+      const project = services.projects.get(projectId);
+      if (project) intent.addProject({ id: project.id, path: project.path });
+      return intent.set(projectId, input);
+    },
+  };
+}
+
 function buildHandler(
   services: Services,
   runtime: NonNullable<InstallOptions['runtime']>,
 ): BusMcpHandler {
   const tools = createBusTools({
     chat: () => services.chat,
-    intent: () => services.intent,
+    intent: () => projectIntent(services),
     limiter: () => services.feedbackLimiter,
     runtime,
   });
@@ -91,7 +108,7 @@ function buildConnectWatch(
   });
 }
 
-/** Binds the registry and the connect watcher to PTY and agent-status events; returns the unwiring function. */
+/** Binds the registry and the connect watcher to PTY and agent-status events (a token is revoked as soon as its shell is told to stop); returns the unwiring function. */
 function wireEvents(
   services: Services,
   registry: IdentityRegistry,
@@ -101,10 +118,13 @@ function wireEvents(
   const onExit = (e: SpawnEvent): void =>
     watch.shellExited(e.generation, registry.revoke(e.generation)?.skipFile ?? null);
   services.ptyManager.on('spawn', onSpawn);
+  // status-exit fires when the shell is told to stop (before SIGKILL lands), exit when the PTY is gone; revoke is idempotent.
+  services.ptyManager.on('status-exit', onExit);
   services.ptyManager.on('exit', onExit);
   const unsubscribe = services.agentStatus?.onChange((entry) => watch.onAgentState(entry));
   return () => {
     services.ptyManager.off('spawn', onSpawn);
+    services.ptyManager.off('status-exit', onExit);
     services.ptyManager.off('exit', onExit);
     unsubscribe?.();
     watch.stop();

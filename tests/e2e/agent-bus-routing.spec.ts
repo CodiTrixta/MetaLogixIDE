@@ -160,7 +160,7 @@ test('report_issue shares one budget with the feedback outbox file', async () =>
   // and the outbox now hits the same exhausted budget
   appendFileSync(outbox, `${JSON.stringify({ type: 'bug', title: 'outbox report 5', from: { agent: 'opencode', shell: opencode } })}\n`);
   await expect.poll(() => /\[feedback\] agent report rejected/.test(mainLog(h.home)), { timeout: 15_000 }).toBe(true);
-  expect(readyCount()).toBe(before + 2);
+  expect(readyCount()).toBe(before + 3);
 });
 
 test('a modern client\'s connect is not held up: if discover advertises tools.listChanged, subscriptions/listen answers promptly', async () => {

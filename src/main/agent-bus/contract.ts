@@ -21,6 +21,7 @@ export const BUS_ENV = {
 
 /** The only tools the service exposes; also the only ones pre-approved in each agent. */
 export const TOOL_NAMES = ['send_chat', 'set_status', 'report_issue', 'read_chat'] as const;
+/** One of the four bus tool names. */
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** The MCP server name each agent knows the service by. */
@@ -42,6 +43,7 @@ export interface BusPaths {
   runDir: string;
 }
 
+/** Every private bus path for a home directory, all under `<home>/.metaide/agent-bus/`. */
 export function busPaths(homeDir: string): BusPaths {
   const root = join(homeDir, '.metaide', 'agent-bus');
   const shellDir = join(root, 'shell');

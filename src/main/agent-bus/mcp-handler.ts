@@ -5,7 +5,9 @@
  * `{projectId, shellIndex, family}` context, which travels to the factory as `authInfo.extra`. A small
  * node-request → web `Request` adapter replaces @modelcontextprotocol/node: it drops the Authorization header
  * (the token stops at the HTTP gate) and fills a missing `Mcp-Method` / `Mcp-Name` header from the body for
- * modern requests, never overwriting one the client sent.
+ * modern requests, never overwriting one the client sent. Responses are streamed, not buffered, so a
+ * long-lived `subscriptions/listen` stream gets its headers and acknowledgement at once and ends when the client
+ * hangs up. The tool list never changes, so `tools.listChanged` is not advertised.
  */
 import type { IncomingHttpHeaders } from 'node:http';
 import log from 'electron-log/main';
@@ -27,10 +29,12 @@ export interface NodeRequestLike {
   headers: IncomingHttpHeaders;
 }
 
-/** The response fields the adapter writes. */
+/** The response fields the adapter writes; `close` fires when the client hangs up (or the response ends). */
 export interface NodeResponseLike {
   writeHead(status: number, headers: Record<string, string>): unknown;
+  write(chunk: Uint8Array): unknown;
   end(chunk?: Uint8Array): unknown;
+  once(event: 'close', listener: () => void): unknown;
 }
 
 /** The built protocol handler. */
@@ -45,6 +49,7 @@ export interface BusMcpHandler {
   close(): Promise<void>;
 }
 
+/** What the handler serves: the tools, the MCP instructions, the server version, and the body-size bound. */
 export interface BusMcpHandlerOptions {
   tools: readonly BusTool[];
   instructions: string;
@@ -94,7 +99,7 @@ function buildServer(opts: BusMcpHandlerOptions, request: McpRequestContext): Mc
   const ctx = contextOf(request.authInfo);
   const server = new McpServer(
     { name: SERVER_NAME, version: opts.version },
-    { instructions: opts.instructions },
+    { instructions: opts.instructions, capabilities: { tools: { listChanged: false } } },
   );
   for (const tool of opts.tools) {
     server.registerTool(
@@ -147,15 +152,46 @@ export function toWebHeaders(raw: IncomingHttpHeaders, body: Buffer): Headers {
   return headers;
 }
 
-/** Builds the web Request for one node request on its own Host. */
-export function toWebRequest(req: NodeRequestLike, body: Buffer): Request {
+/** Builds the web Request for one node request on its own Host; `signal` aborts it when the client hangs up. */
+export function toWebRequest(req: NodeRequestLike, body: Buffer, signal?: AbortSignal): Request {
   const method = (req.method ?? 'GET').toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';
   return new Request(`http://${req.headers.host ?? '127.0.0.1'}${req.url ?? '/'}`, {
     method,
     headers: toWebHeaders(req.headers, body),
     body: hasBody ? Uint8Array.from(body) : undefined,
+    signal,
   });
+}
+
+/** Copies the response body to the client chunk by chunk as it arrives; stops when the client hangs up. */
+export async function pipeBody(
+  response: Response,
+  res: NodeResponseLike,
+  hangUp: AbortSignal,
+): Promise<void> {
+  const reader = response.body?.getReader();
+  if (reader) {
+    hangUp.addEventListener('abort', () => void reader.cancel().catch(() => undefined), {
+      once: true,
+    });
+    try {
+      for (let next = await reader.read(); !next.done; next = await reader.read())
+        res.write(next.value);
+    } catch (err) {
+      if (!hangUp.aborted) throw err;
+    }
+  }
+  res.end();
+}
+
+function authInfoFor(ctx: BusRequestContext): AuthInfo {
+  return {
+    token: '',
+    clientId: `${ctx.family}#${ctx.shellIndex}`,
+    scopes: [],
+    extra: { [CONTEXT_KEY]: ctx },
+  };
 }
 
 /** Builds the handler once; every request is served by a fresh McpServer bound to that request's context. */
@@ -169,15 +205,12 @@ export function createBusMcpHandler(opts: BusMcpHandlerOptions): BusMcpHandler {
   });
   return {
     async serve(req, body, res, ctx) {
-      const authInfo: AuthInfo = {
-        token: '',
-        clientId: `${ctx.family}#${ctx.shellIndex}`,
-        scopes: [],
-        extra: { [CONTEXT_KEY]: ctx },
-      };
-      const response = await handler.fetch(toWebRequest(req, body), { authInfo });
+      const hangUp = new AbortController();
+      res.once('close', () => hangUp.abort());
+      const request = toWebRequest(req, body, hangUp.signal);
+      const response = await handler.fetch(request, { authInfo: authInfoFor(ctx) });
       res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
-      res.end(new Uint8Array(await response.arrayBuffer()));
+      await pipeBody(response, res, hangUp.signal);
     },
     close: () => handler.close(),
   };

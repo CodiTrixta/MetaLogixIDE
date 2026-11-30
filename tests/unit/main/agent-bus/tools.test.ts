@@ -3,6 +3,7 @@
  * request context, input schemas are strict and carry no identity fields, refusals are short text results,
  * read_chat bounds and ordering, and the report budget shared with the feedback outbox.
  */
+import log from 'electron-log/main';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatEntry } from '@shared/chat';
 import {
@@ -218,6 +219,25 @@ describe('set_status', () => {
 });
 
 describe('report_issue', () => {
+  it('O2: logs the same "agent report ready" line as the outbox path, with project and ticket title only', async () => {
+    const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+    const h = harness();
+    await h.tool('report_issue').run(CTX, { type: 'bug', title: 'Chip wraps' });
+    expect(info).toHaveBeenCalledWith('[feedback] agent report ready', {
+      projectId: 5,
+      title: expect.stringContaining('Chip wraps'),
+    });
+    info.mockRestore();
+  });
+
+  it('O2: a refused report logs no ready line', async () => {
+    const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+    const h = harness({ submit: () => ({ ok: false, message: 'nope' }) });
+    await h.tool('report_issue').run(CTX, { type: 'bug', title: 'x' });
+    expect(info).not.toHaveBeenCalledWith('[feedback] agent report ready', expect.anything());
+    info.mockRestore();
+  });
+
   it('reports with the context family and shell', async () => {
     const h = harness();
     expect(

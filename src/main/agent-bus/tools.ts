@@ -4,6 +4,7 @@
  * from the per-request context the HTTP layer derived from the bearer token and route. Results are short text;
  * refusals are `refused: …` text flagged `refused` so the protocol layer can mark them as errors.
  */
+import log from 'electron-log/main';
 import { z } from 'zod';
 import { CHAT_BODY_MAX, type ChatEntry, type ChatMention } from '@shared/chat';
 import { FEEDBACK_LIMITS, type FeedbackReport, type FeedbackSubmitResult } from '@shared/feedback';
@@ -12,7 +13,7 @@ import type { ChatService } from '../chat/service';
 import type { IntentWatcher } from '../chat/intent-watcher';
 import { buildAgentReport } from '../feedback/outbox-watcher';
 import { limitFor, type RateLimiter } from '../feedback/rate-limit';
-import { submitReport, type SubmitDeps } from '../feedback/reporter';
+import { submitReport, type SubmitDeps, type SubmittedReport } from '../feedback/reporter';
 import { SEND_CHAT_STYLE } from './instructions';
 import type { AgentFamily, ToolName } from './contract';
 
@@ -43,7 +44,10 @@ export interface BusToolDeps {
   intent: () => Pick<IntentWatcher, 'set'> | undefined;
   limiter: () => RateLimiter | undefined;
   runtime: () => { appVersion: string; metaprojectOrigin: string | null };
-  submit?: (report: FeedbackReport, deps: SubmitDeps) => FeedbackSubmitResult;
+  submit?: (
+    report: FeedbackReport,
+    deps: SubmitDeps,
+  ) => FeedbackSubmitResult & { submitted?: SubmittedReport };
 }
 
 const MAX_RECIPIENTS = 16;
@@ -157,7 +161,13 @@ function reportIssue(deps: BusToolDeps): BusTool {
       { appVersion },
     );
     const result = submit(report, { origin: metaprojectOrigin, limiter });
-    return result.ok ? { text: 'reported' } : refuse(result.message ?? 'report rejected');
+    if (!result.ok) return refuse(result.message ?? 'report rejected');
+    if (result.submitted)
+      log.info('[feedback] agent report ready', {
+        projectId: ctx.projectId,
+        title: result.submitted.ticket.name,
+      });
+    return { text: 'reported' };
   });
 }
 

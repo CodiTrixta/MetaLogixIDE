@@ -101,8 +101,14 @@ async function sendRaw(
       status = code;
       headers = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
     },
+    write(chunk) {
+      chunks.push(Buffer.from(chunk));
+    },
     end(chunk) {
       if (chunk !== undefined) chunks.push(Buffer.from(chunk));
+    },
+    once() {
+      return undefined;
     },
   };
   await handler.serve(req, body, res, CTX);

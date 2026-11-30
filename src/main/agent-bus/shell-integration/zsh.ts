@@ -13,6 +13,7 @@ export const ZDOTDIR_UNSET = '<unset>';
 
 /** The per-user zsh startup files, in the order zsh reads them. */
 export const ZSH_STARTUP_FILES = ['.zshenv', '.zprofile', '.zshrc', '.zlogin'] as const;
+/** One of the zsh startup file names in `ZSH_STARTUP_FILES`. */
 export type ZshStartupFile = (typeof ZSH_STARTUP_FILES)[number];
 
 const USER_DIR = '"${ZDOTDIR-$HOME}"';

@@ -19,7 +19,7 @@ vi.mock('@modelcontextprotocol/server', async (importOriginal) => {
   };
 });
 
-const { createBusMcpHandler } = await import('@main/agent-bus/mcp-handler');
+const { createBusMcpHandler, pipeBody } = await import('@main/agent-bus/mcp-handler');
 type Tool = import('@main/agent-bus/tools').BusTool;
 type Ctx = import('@main/agent-bus/tools').BusRequestContext;
 
@@ -29,6 +29,34 @@ const META = {
   'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' },
   'io.modelcontextprotocol/clientCapabilities': {},
 };
+
+/** A response recorder implementing the adapter's NodeResponseLike, with a way to simulate a client hang-up. */
+function recorder() {
+  const closers: Array<() => void> = [];
+  const r = {
+    status: 0,
+    headers: {} as Record<string, string>,
+    chunks: [] as Buffer[],
+    ended: false,
+    writeHead(s: number, h: Record<string, string>) {
+      r.status = s;
+      r.headers = h;
+    },
+    write(c: Uint8Array) {
+      r.chunks.push(Buffer.from(c));
+    },
+    end(c?: Uint8Array) {
+      if (c) r.chunks.push(Buffer.from(c));
+      r.ended = true;
+    },
+    once(_event: 'close', listener: () => void) {
+      closers.push(listener);
+    },
+    text: () => Buffer.concat(r.chunks).toString('utf8'),
+    hangUp: () => closers.forEach((l) => l()),
+  };
+  return r;
+}
 
 function tool(run: Tool['run']): Tool {
   return {
@@ -52,8 +80,7 @@ async function call(
       params: { name: 'set_status', arguments: { text: 'hi' }, _meta: META },
     }),
   );
-  let status = 0;
-  let out = '';
+  const res = recorder();
   await handler.serve(
     {
       method: 'POST',
@@ -67,20 +94,14 @@ async function call(
       },
     },
     body,
-    {
-      writeHead: (s) => {
-        status = s;
-      },
-      end: (c) => {
-        out = Buffer.from(c ?? new Uint8Array()).toString('utf8');
-      },
-    },
+    res,
     ctx,
   );
   return {
-    status,
-    result: (JSON.parse(out) as { result: { content: Array<{ text: string }>; isError?: boolean } })
-      .result,
+    status: res.status,
+    result: (
+      JSON.parse(res.text()) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+    ).result,
   };
 }
 
@@ -173,7 +194,7 @@ describe('createBusMcpHandler', () => {
       version: '1',
       maxBodyBytes: 64,
     });
-    let status = 0;
+    const res = recorder();
     await handler.serve(
       {
         method: 'POST',
@@ -192,15 +213,10 @@ describe('createBusMcpHandler', () => {
           params: { pad: 'x'.repeat(200) },
         }),
       ),
-      {
-        writeHead: (s) => {
-          status = s;
-        },
-        end: () => undefined,
-      },
+      res,
       CTX,
     );
-    expect(status).toBe(413);
+    expect(res.status).toBe(413);
   });
 
   it('observed: the legacy leg answers SSE when Accept allows it (left as the SDK does it)', async () => {
@@ -210,8 +226,7 @@ describe('createBusMcpHandler', () => {
       version: '1',
       maxBodyBytes: 65536,
     });
-    let headers: Record<string, string> = {};
-    let out = '';
+    const res = recorder();
     await handler.serve(
       {
         method: 'POST',
@@ -224,17 +239,124 @@ describe('createBusMcpHandler', () => {
         },
       },
       Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })),
-      {
-        writeHead: (_s, h) => {
-          headers = h;
-        },
-        end: (c) => {
-          out = Buffer.from(c ?? new Uint8Array()).toString('utf8');
-        },
-      },
+      res,
       { ...CTX, family: 'codex' },
     );
-    expect(headers['content-type']).toMatch(/^text\/event-stream/);
-    expect(out).toContain('event: message');
+    expect(res.headers['content-type']).toMatch(/^text\/event-stream/);
+    expect(res.text()).toContain('event: message');
+  });
+});
+
+describe('change subscriptions (B2: the tool list never changes)', () => {
+  const modernHeaders = (method: string) => ({
+    host: '127.0.0.1:1',
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2026-07-28',
+    'mcp-method': method,
+  });
+  const build = () =>
+    createBusMcpHandler({
+      tools: [tool(async () => ({ text: 'ok' }))],
+      instructions: 'i',
+      version: '1',
+      maxBodyBytes: 65536,
+    });
+
+  it('server/discover does not advertise tools.listChanged', async () => {
+    const res = recorder();
+    await build().serve(
+      { method: 'POST', url: '/mcp/claude', headers: modernHeaders('server/discover') },
+      Buffer.from(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'server/discover',
+          params: { _meta: META },
+        }),
+      ),
+      res,
+      { ...CTX, family: 'claude' },
+    );
+    const result = (
+      JSON.parse(res.text()) as { result: { capabilities: { tools?: { listChanged?: boolean } } } }
+    ).result;
+    expect(result.capabilities.tools).toBeDefined();
+    expect(result.capabilities.tools?.listChanged).not.toBe(true);
+  });
+
+  it('subscriptions/listen gets its headers and acknowledgement within milliseconds, and ends when the client hangs up', async () => {
+    const res = recorder();
+    const served = build().serve(
+      { method: 'POST', url: '/mcp/claude', headers: modernHeaders('subscriptions/listen') },
+      Buffer.from(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'subscriptions/listen',
+          params: { notifications: { toolsListChanged: true }, _meta: META },
+        }),
+      ),
+      res,
+      { ...CTX, family: 'claude' },
+    );
+    await vi.waitFor(() => expect(res.status).toBe(200), { timeout: 300, interval: 5 });
+    await vi.waitFor(
+      () => expect(res.text()).toContain('notifications/subscriptions/acknowledged'),
+      {
+        timeout: 300,
+        interval: 5,
+      },
+    );
+    await served;
+    expect(res.text()).toContain('"id":7');
+    expect(res.ended).toBe(true);
+  });
+});
+
+describe('pipeBody (streamed, not buffered)', () => {
+  function openStream() {
+    let push: (text: string) => void = () => undefined;
+    const cancelled = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (text) => controller.enqueue(new TextEncoder().encode(text));
+      },
+      cancel: cancelled,
+    });
+    return { response: new Response(stream), push: (t: string) => push(t), cancelled };
+  }
+
+  it('writes each chunk as soon as it arrives, while the stream is still open', async () => {
+    const { response, push } = openStream();
+    const res = recorder();
+    const hangUp = new AbortController();
+    const piping = pipeBody(response, res, hangUp.signal);
+    push('event: message\n\n');
+    await vi.waitFor(() => expect(res.text()).toBe('event: message\n\n'), {
+      timeout: 200,
+      interval: 5,
+    });
+    expect(res.ended).toBe(false);
+    hangUp.abort();
+    await piping;
+  });
+
+  it('cancels the stream and ends the response when the client hangs up', async () => {
+    const { response, cancelled } = openStream();
+    const res = recorder();
+    const hangUp = new AbortController();
+    const piping = pipeBody(response, res, hangUp.signal);
+    hangUp.abort();
+    await piping;
+    expect(cancelled).toHaveBeenCalled();
+    expect(res.ended).toBe(true);
+  });
+
+  it('ends a bodiless response', async () => {
+    const res = recorder();
+    await pipeBody(new Response(null, { status: 202 }), res, new AbortController().signal);
+    expect(res.ended).toBe(true);
+    expect(res.chunks).toEqual([]);
   });
 });

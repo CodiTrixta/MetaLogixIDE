@@ -27,6 +27,7 @@ const SKIP_REASON: Readonly<Record<string, (family: AgentFamily) => string>> = {
   override: () => 'user-set OPENCODE_CONFIG',
 };
 
+/** Registry views, the shell's launch argv, the integration setting, the platform, and the skip-file reader and remover. */
 export interface ConnectWatchDeps {
   current(shell: BusShellKey): IdentityState | null;
   skipFile(shell: BusShellKey): string | null;
@@ -40,6 +41,7 @@ export interface ConnectWatchDeps {
   delayMs?: number;
 }
 
+/** The running watcher: fed agent-state changes and shell exits; `stop` cancels pending checks. */
 export interface ConnectWatch {
   /** Feed of `agentStatus.tracker.onChange`. */
   onAgentState(entry: AgentShellStateEntry): void;
