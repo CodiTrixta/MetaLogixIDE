@@ -75,7 +75,8 @@ Streamable HTTP transport.
   own route: `/mcp/claude`, `/mcp/codex` or `/mcp/opencode`.
 - It accepts both MCP protocol versions that the tested agents use. Claude
   Code and opencode use 2026-07-28. Codex uses 2025-06-18
-  (`.claude/reports/spike/RESULTS.md`, "Protocol versions seen by the server").
+  (seen on the wire during testing, Claude Code 2.1.332, opencode 2.4.3 and
+  codex-cli 0.172.0).
 
 Each request goes through these checks, in this order
 (`admit`, `readBody` and `assertJson` in `http-server.ts`):
@@ -277,8 +278,7 @@ Known differences for bash:
   `PROMPT_COMMAND+=";my_hook"` for a plain string), or turn the shell
   integration off (see [Turn the shell integration off](#turn-the-shell-integration-off)).
   Bash completion can also load two times. On the test machine this added
-  about 11 ms to the start of bash (`.claude/reports/a4-shell.md`, "Manual
-  parity"; `.claude/reports/e2e-agent-bus.md`, B3).
+  about 11 ms to the start of bash (measured on an Arch Linux machine).
 
 ### The agent functions
 
