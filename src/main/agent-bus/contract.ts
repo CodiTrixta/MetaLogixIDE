@@ -69,9 +69,12 @@ export interface BusShellKey {
   shellIndex: number;
 }
 
-/** Mints the per-shell bearer token at spawn time. */
+/**
+ * Mints the per-shell bearer token at spawn time. `shellId` is a second random id, unrelated to the
+ * token, used only to name the shell's skip file (`<runDir>/<shellId>.skip`).
+ */
 export interface BusIdentityIssuer {
-  issue(shell: BusShellKey): { token: string };
+  issue(shell: BusShellKey): { token: string; shellId: string };
 }
 
 /** The service's base URL (`http://127.0.0.1:<port>/mcp`), or null while it is down. */
@@ -82,6 +85,8 @@ export interface BusEndpoint {
 /** What `installAgentBus` hands back; attached to `Services.agentBus`. */
 export interface AgentBusHandle extends BusEndpoint, BusIdentityIssuer {
   readonly paths: BusPaths;
+  /** Skip-file path of the shell's latest issued identity, or null. The shell appends `<name>\t<alias|function|override>` lines. */
+  skipFilePath(shell: BusShellKey): string | null;
   stop(): Promise<void>;
 }
 
