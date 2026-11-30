@@ -96,6 +96,9 @@ describe('opencodeNeedsStandalone', () => {
   it.each([
     [['opencode'], true], [['opencode', '.'], true], [['opencode', 'run'], true], [['opencode', '-s', 'id'], true],
     [['opencode', 'mcp', 'list'], false], [['opencode', '--standalone'], false], [['opencode', 'x', '--standalone'], false],
+    [['opencode', '--server', 'http://h:1'], false], [['opencode', '--server=http://h:1', 'run', 'hi'], false],
+    [['opencode', 'run', 'hi', '--server', 'http://h:1'], false], [['opencode', '.', '--server=u'], false],
+    [['opencode', '--servers'], true], [['opencode', '--server-x'], true], [['opencode', 'run', 'server'], true],
   ])('%j -> %s', (argv, expected) => {
     expect(opencodeNeedsStandalone(argv)).toBe(expected);
   });

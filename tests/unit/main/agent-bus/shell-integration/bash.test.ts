@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentFunctions } from '@main/agent-bus/shell-integration/functions';
-import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV, bashInitFile } from '@main/agent-bus/shell-integration/bash';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_BASHOPTS, BASH_USER_ENV, bashInitFile } from '@main/agent-bus/shell-integration/bash';
 
 const text = bashInitFile();
 const at = (needle: string): number => {
@@ -53,7 +53,8 @@ describe('bash init file', () => {
     it('leaves posix mode before /etc/profile runs, and only on the posix route', () => {
       const start = posixStart();
       expect(start).toBeGreaterThan(at('if [ -n "${METAIDE_BASH_LOGIN-}" ]; then'));
-      for (const line of ['unset POSIXLY_CORRECT', 'set +o posix', 'shopt -u inherit_errexit 2>/dev/null']) {
+      const errexit = `case ":\${${BASH_USER_BASHOPTS}-}:" in *:inherit_errexit:*) ;; *) shopt -u inherit_errexit 2>/dev/null ;; esac; unset ${BASH_USER_BASHOPTS}`;
+      for (const line of ['unset POSIXLY_CORRECT', 'set +o posix', errexit]) {
         expect(at(line), line).toBeGreaterThan(start);
         expect(at(line), line).toBeLessThan(at('/etc/profile'));
       }

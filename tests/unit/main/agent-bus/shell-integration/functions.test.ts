@@ -94,7 +94,7 @@ describe('agentFunctions', () => {
         '          *)',
         '            local _metaide_arg',
         '            for _metaide_arg in "$@"; do',
-        `              if [ "$_metaide_arg" = "--standalone" ]; then ${cfg} "$@"; return; fi`,
+        `              case "$_metaide_arg" in "--standalone"|"--server"|"--server="*) ${cfg} "$@"; return ;; esac`,
         '            done',
         `            ${cfg} "--standalone" "$@" ;;`,
         '        esac',

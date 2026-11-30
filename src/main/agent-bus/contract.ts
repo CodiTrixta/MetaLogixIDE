@@ -146,14 +146,21 @@ export const OPENCODE_PASSTHROUGH_SUBCOMMANDS = [
   'stats', 'mini', 'session', 'service', 'reload', 'machine', 'pair', 'serve',
 ] as const;
 
+/** opencode's flag for an existing server (`--server <url>` or `--server=<url>`); opencode refuses it together with `OPENCODE_STANDALONE`. */
+export const OPENCODE_SERVER = '--server';
+
+function rulesOutStandalone(arg: string): boolean {
+  return arg === OPENCODE_STANDALONE || arg === OPENCODE_SERVER || arg.startsWith(`${OPENCODE_SERVER}=`);
+}
+
 /**
- * True when the opencode argv starts a session and does not already carry `OPENCODE_STANDALONE`.
+ * True when the opencode argv starts a session and carries neither `OPENCODE_STANDALONE` nor `OPENCODE_SERVER`.
  * A session is argv[1] absent, a flag, `run`, or a project folder: opencode reads any first word
  * that is not one of its subcommands as the folder, so the rule is a pure word match with no fs
  * call. The flag then goes right after argv[0]. The shell functions apply the same rule.
  */
 export function opencodeNeedsStandalone(argv: readonly string[]): boolean {
-  if (argv.includes(OPENCODE_STANDALONE)) return false;
+  if (argv.some(rulesOutStandalone)) return false;
   const first = argv[1];
   return first === undefined || !(OPENCODE_PASSTHROUGH_SUBCOMMANDS as readonly string[]).includes(first);
 }

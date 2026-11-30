@@ -207,7 +207,9 @@ one of them, so `opencode mini` does not get the tools.
 
 metaIDE puts `--standalone` right after `opencode`, for example
 `opencode --standalone run "hello"`. It does not add it a second time if you
-typed it yourself.
+typed it yourself. It also leaves it out when you pass `--server <url>` (or
+`--server=<url>`), because opencode refuses `--server` and `--standalone`
+together; that session uses the server you named.
 
 ### When you set `OPENCODE_CONFIG` yourself
 
@@ -276,9 +278,11 @@ bash's order, metaIDE starts the two kinds of shell in different ways
 2. A login shell (`-l`) starts as `bash --posix`, with `ENV` set to the init
    file and `METAIDE_BASH_LOGIN=posix`. In posix mode bash reads only the file
    in `ENV`, so it skips the system bashrc. Your own `ENV`, if any, is kept in
-   `METAIDE_BASH_USER_ENV`.
+   `METAIDE_BASH_USER_ENV`, and an exported `BASHOPTS` in
+   `METAIDE_BASH_USER_BASHOPTS`.
 3. The init file turns posix mode off first. It puts back what posix mode
-   changed: `ENV`, `POSIXLY_CORRECT`, `shopt inherit_errexit`, and the
+   changed: `ENV`, `POSIXLY_CORRECT`, `shopt inherit_errexit` (kept on when
+   your exported `BASHOPTS` turns it on), and the
    defaults of `HISTFILE` (`~/.bash_history`) and `MAILCHECK` (60), unless
    these two came from the environment.
 4. It then runs `/etc/profile` (which reads the system bashrc where the

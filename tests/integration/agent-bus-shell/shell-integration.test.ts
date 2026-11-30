@@ -128,7 +128,7 @@ function normalise(out: string, dropOurFunctions: string[]): string[] {
     if (section === '--functions' && line === '') return false;
     if (section === '--shopt' && line.endsWith(' login_shell')) return false;
     return true;
-  });
+  }).map((line) => (line.startsWith('BASHOPTS=') ? line.replace(/:login_shell(?=:|$)|(?<==)login_shell:?/, '') : line));
 }
 
 function oursDefined(fnList: string[]): string[] {
@@ -338,6 +338,14 @@ describe.skipIf(BASH === null)(`bash parity (${BASH ?? 'bash not on PATH: skippe
     expect(b.stdout).toContain(`HISTFILE=${fx.home}/hist MAILCHECK=7 ENV=${fx.home}/.shrc\n`);
   });
 
+  it.each(['inherit_errexit', 'extglob:inherit_errexit'])('an inherit_errexit exported through BASHOPTS=%s stays on', (opts) => {
+    const fx = fixture({ '.bash_profile': echo('bash_profile') });
+    const { a, b } = compare(bash, fx, BASH_DUMP, { env: { BASHOPTS: opts } });
+    expect(a.stdout).toContain('shopt -s inherit_errexit\n');
+    expect(b.stdout).toContain('shopt -s inherit_errexit\n');
+    expect(b.stdout).not.toContain('METAIDE_BASH_USER_BASHOPTS');
+  });
+
   it('an exported function posix mode cannot import is still imported (falls back to --init-file)', () => {
     const fx = fixture({ '.bash_profile': echo('bash_profile') });
     const env = { 'BASH_FUNC_my-fn%%': '() {  echo mine\n}', 'BASH_FUNC_ok_fn%%': '() {  echo ok\n}' };
@@ -379,6 +387,10 @@ describe.each([['zsh', ZSH], ['bash', BASH]] as const)('%s agent functions', (la
       ['--standalone run x', ['--standalone', 'run', 'x'], ['--standalone', 'run', 'x']],
       ['run x --standalone', ['run', 'x', '--standalone'], ['run', 'x', '--standalone']],
       ['""', [''], ['--standalone', '']],
+      ['--server http://h:1 run x', ['--server', 'http://h:1', 'run', 'x'], ['--server', 'http://h:1', 'run', 'x']],
+      ['--server=http://h:1', ['--server=http://h:1'], ['--server=http://h:1']],
+      ['. --server u', ['.', '--server', 'u'], ['.', '--server', 'u']],
+      ['--servers', ['--servers'], ['--standalone', '--servers']],
     ];
     for (const [line, typed, expected] of cases) {
       const out = integrated(shell, fx, script(line)).stdout;

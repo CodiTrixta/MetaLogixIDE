@@ -3,7 +3,7 @@ import { busPaths, type ShellRewriteContext } from '@main/agent-bus/contract';
 import type { ResolvedLaunch } from '@main/domain/launch';
 import { rewriteShellLaunch } from '@main/agent-bus/shell-integration/shell-launch';
 import { ZDOTDIR_UNSET } from '@main/agent-bus/shell-integration/zsh';
-import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV } from '@main/agent-bus/shell-integration/bash';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_BASHOPTS, BASH_USER_ENV } from '@main/agent-bus/shell-integration/bash';
 
 const paths = busPaths('/home/u s');
 const ctx = (over: Partial<ShellRewriteContext> = {}): ShellRewriteContext => ({
@@ -72,6 +72,7 @@ describe('rewriteShellLaunch — zsh', () => {
 describe('rewriteShellLaunch — bash', () => {
   beforeEach(() => {
     vi.stubEnv('ENV', undefined);
+    vi.stubEnv('BASHOPTS', undefined);
   });
 
   it('a login bash starts in posix mode with ENV pointing at the init file, so bash skips its system bashrc', () => {
@@ -95,6 +96,19 @@ describe('rewriteShellLaunch — bash', () => {
 
   it('sets no user-ENV marker when there was no ENV', () => {
     expect(rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx()).env).not.toHaveProperty(BASH_USER_ENV);
+  });
+
+  it('passes the user BASHOPTS (launch env first, then inherited) to the init file', () => {
+    vi.stubEnv('BASHOPTS', 'extglob:inherit_errexit');
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx()).env[BASH_USER_BASHOPTS]).toBe('extglob:inherit_errexit');
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l'], { BASHOPTS: 'globstar' }), ctx()).env[BASH_USER_BASHOPTS]).toBe('globstar');
+  });
+
+  it('sets no BASHOPTS marker without a user BASHOPTS, nor on the --init-file routes', () => {
+    vi.stubEnv('BASHOPTS', undefined);
+    expect(rewriteShellLaunch(launch(['/bin/bash', '-l']), ctx()).env).not.toHaveProperty(BASH_USER_BASHOPTS);
+    vi.stubEnv('BASHOPTS', 'inherit_errexit');
+    expect(rewriteShellLaunch(launch(['/bin/bash']), ctx()).env).not.toHaveProperty(BASH_USER_BASHOPTS);
   });
 
   it.each([

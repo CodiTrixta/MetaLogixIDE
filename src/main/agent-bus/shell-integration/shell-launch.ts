@@ -5,15 +5,16 @@
  * up and the `agent_bus_shell_integration` setting on, is rewritten; every other launch is returned
  * as the same object. zsh keeps its argv and gets `ZDOTDIR` plus `METAIDE_USER_ZDOTDIR`. A non-login
  * bash gets `--init-file`. A login bash gets `--posix` in place of `-l`, with `ENV` pointing at the
- * init file, `METAIDE_BASH_LOGIN=posix` and the user's own `ENV` in `METAIDE_BASH_USER_ENV`, so bash
- * skips the system bashrc it would otherwise read before the init file; when posix mode would change
+ * init file, `METAIDE_BASH_LOGIN=posix`, the user's own `ENV` in `METAIDE_BASH_USER_ENV` and
+ * `BASHOPTS` in `METAIDE_BASH_USER_BASHOPTS`, so bash skips the system bashrc it would otherwise
+ * read before the init file; when posix mode would change
  * the shell (an exported function it cannot import, or an init path `$ENV` expansion would alter) it
  * falls back to `--init-file` with `METAIDE_BASH_LOGIN=1`. Reads `process.env`; no other I/O.
  */
 import { posix } from 'node:path';
 import type { ResolvedLaunch } from '@main/domain/launch';
 import type { BusPaths, ShellLaunchRewriter, ShellRewriteContext } from '../contract';
-import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_ENV } from './bash';
+import { BASH_LOGIN_ENV, BASH_POSIX_LOGIN, BASH_USER_BASHOPTS, BASH_USER_ENV } from './bash';
 import { ZDOTDIR_UNSET } from './zsh';
 
 type PlainShell = { bin: string; kind: 'zsh' | 'bash'; login: boolean };
@@ -62,7 +63,7 @@ function posixLoginIsFaithful(env: Record<string, string | undefined>, initPath:
   });
 }
 
-function bashPosixLogin(launch: ResolvedLaunch, bin: string, paths: BusPaths, userEnv: string | undefined): ResolvedLaunch {
+function bashPosixLogin(launch: ResolvedLaunch, bin: string, paths: BusPaths, user: Record<string, string | undefined>): ResolvedLaunch {
   return {
     ...launch,
     argv: [bin, '--posix'],
@@ -70,14 +71,15 @@ function bashPosixLogin(launch: ResolvedLaunch, bin: string, paths: BusPaths, us
       ...launch.env,
       [BASH_LOGIN_ENV]: BASH_POSIX_LOGIN,
       ENV: paths.bashInit,
-      ...(userEnv === undefined ? {} : { [BASH_USER_ENV]: userEnv }),
+      ...(user.ENV === undefined ? {} : { [BASH_USER_ENV]: user.ENV }),
+      ...(user.BASHOPTS === undefined ? {} : { [BASH_USER_BASHOPTS]: user.BASHOPTS }),
     },
   };
 }
 
 function bashLaunch(launch: ResolvedLaunch, paths: BusPaths, shell: PlainShell): ResolvedLaunch {
   const env = shellEnv(launch);
-  if (shell.login && posixLoginIsFaithful(env, paths.bashInit)) return bashPosixLogin(launch, shell.bin, paths, env.ENV);
+  if (shell.login && posixLoginIsFaithful(env, paths.bashInit)) return bashPosixLogin(launch, shell.bin, paths, env);
   return {
     ...launch,
     argv: [shell.bin, '--init-file', paths.bashInit],

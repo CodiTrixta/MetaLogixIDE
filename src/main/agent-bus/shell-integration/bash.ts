@@ -5,8 +5,8 @@
  * a bash built with a system bashrc would still read that file first, so a login shell is started
  * as `bash --posix` with `ENV` pointing here and `METAIDE_BASH_LOGIN=posix`: in posix mode bash
  * reads only `$ENV`. This file then leaves posix mode, undoes the defaults posix mode changed
- * (`inherit_errexit`, `HISTFILE`, `MAILCHECK`, `ENV`), and runs the login sequence itself
- * (`/etc/profile`, which reads the system bashrc where the distribution does so, then the first
+ * (`inherit_errexit` unless the user's exported `BASHOPTS` has it, `HISTFILE`, `MAILCHECK`, `ENV`),
+ * and runs the login sequence itself (`/etc/profile`, which reads the system bashrc where the distribution does so, then the first
  * readable per-user profile): the same order as plain `bash -l`. `METAIDE_BASH_LOGIN=1` marks the
  * `--init-file` fallback for a login shell posix mode cannot start faithfully. It then defines the
  * agent functions and hands back the exit status of the user's files. Known difference:
@@ -21,6 +21,8 @@ export const BASH_LOGIN_ENV = 'METAIDE_BASH_LOGIN';
 export const BASH_POSIX_LOGIN = 'posix';
 /** Environment variable holding the user's own `ENV` while ours is in place; absent when there was none. */
 export const BASH_USER_ENV = 'METAIDE_BASH_USER_ENV';
+/** Environment variable holding the user's exported `BASHOPTS` on the posix route, so an `inherit_errexit` in it is kept. */
+export const BASH_USER_BASHOPTS = 'METAIDE_BASH_USER_BASHOPTS';
 
 const RESTORE_STATUS =
   '__metaide_status() { unset -f __metaide_status; unset -v _metaide_rc; return "$1"; }; __metaide_status "$_metaide_rc"';
@@ -34,7 +36,7 @@ const LEAVE_POSIX = [
   `  if [ "$${BASH_LOGIN_ENV}" = ${BASH_POSIX_LOGIN} ]; then`,
   '    unset POSIXLY_CORRECT',
   '    set +o posix',
-  '    shopt -u inherit_errexit 2>/dev/null',
+  `    case ":\${${BASH_USER_BASHOPTS}-}:" in *:inherit_errexit:*) ;; *) shopt -u inherit_errexit 2>/dev/null ;; esac; unset ${BASH_USER_BASHOPTS}`,
   `    if [ -n "\${${BASH_USER_ENV}+x}" ]; then ENV=$${BASH_USER_ENV}; unset ${BASH_USER_ENV}; else unset ENV; fi`,
   bashDefault('HISTFILE', 'HISTFILE="$HOME/.bash_history"'),
   bashDefault('MAILCHECK', 'MAILCHECK=60'),
