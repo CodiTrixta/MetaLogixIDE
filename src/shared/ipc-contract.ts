@@ -273,17 +273,6 @@ export interface IpcContract extends MetaprojectIpc {
     response: { ok: true; nickname: string | null };
   };
   /**
-   * Manual re-onboard for an already-running agent shell. Writes the
-   * chat-bus stanza if missing (idempotent) and pushes the one-line
-   * read-this nudge into the shell's PTY, regardless of the
-   * `chat_auto_onboard` setting — a manual trigger is itself consent.
-   * `appended` reports whether the stanza was newly written.
-   */
-  'chat:onboard-agent': {
-    request: { projectId: number; shellIndex: number; agent: 'claude' | 'codex' | 'opencode' };
-    response: { ok: true; appended: boolean; file: string };
-  };
-  /**
    * Remove the old `# metaide-chat-bus@vN` block from a project's CLAUDE.md / AGENTS.md.
    * Re-checks the file at click time; only an unedited, known block is removed.
    */
