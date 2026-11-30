@@ -163,21 +163,22 @@ test('report_issue shares one budget with the feedback outbox file', async () =>
   expect(readyCount()).toBe(before + 3);
 });
 
-test('a modern client\'s connect is not held up: if discover advertises tools.listChanged, subscriptions/listen answers promptly', async () => {
+test('a modern client\'s connect is not held up: discover does not advertise tools.listChanged, and subscriptions/listen still answers promptly', async () => {
   // Real Claude 2.1.332 and opencode 2.4.3 open subscriptions/listen while connecting when the server advertises
-  // listChanged; if the service never answers, the client waits ~25 s and then cancels (seen in the real-agent smoke).
+  // listChanged; an unanswered listen made them wait ~25 s and cancel (first real-agent smoke, B2).
   const plain = await launchPlainShell(h.win, pid);
   await waitPrompt(h.win, pid, plain);
   const url = await shellVar(h.win, pid, plain, 'METAIDE_BUS_URL');
   const token = await shellVar(h.win, pid, plain, 'METAIDE_BUS_TOKEN');
   const discover = await mcp(url, 'claude', token, 'server/discover');
   expect(discover.status).toBe(200);
-  const listChanged = (discover.json as { result?: { capabilities?: { tools?: { listChanged?: boolean } } } }).result?.capabilities?.tools?.listChanged === true;
-  test.info().annotations.push({ type: 'advertises-listChanged', description: String(listChanged) });
+  const tools = (discover.json as { result?: { capabilities?: { tools?: { listChanged?: boolean } } } }).result?.capabilities?.tools;
+  expect(tools, 'discover still advertises the tools capability').toBeTruthy();
+  expect(tools?.listChanged === true, 'discover must not advertise tools.listChanged').toBe(false);
   // positive control: an ordinary request answers well inside the window
   expect(await headersWithin(url, 'claude', token, 'tools/list', {}, 2000)).toMatchObject({ status: 200 });
-  if (listChanged) {
-    const listen = await headersWithin(url, 'claude', token, 'subscriptions/listen', { notifications: { toolsListChanged: true } }, 2000);
-    expect(listen, 'subscriptions/listen got no response headers within 2 s').not.toBeNull();
-  }
+  // a client that sends listen anyway must not hang
+  const listen = await headersWithin(url, 'claude', token, 'subscriptions/listen', { notifications: { toolsListChanged: true } }, 2000);
+  test.info().annotations.push({ type: 'listen-response', description: JSON.stringify(listen) });
+  expect(listen, 'subscriptions/listen got no response headers within 2 s').not.toBeNull();
 });

@@ -75,7 +75,7 @@ test('a closed shell\'s token is refused (401) and changes nothing, while a live
   expect(callText(await send(a.url, a.token, 'a before close')).text).toMatch(/^sent/);
   const killedAt = Date.now();
   await killShell(h.win, pid, a.shell);
-  // poll with a read-only request: the token dies when the PTY process exits, which can lag the kill request
+  // poll with a read-only request (a mutating one would post during the window under test)
   let status = 0;
   while (Date.now() - killedAt < 10_000) {
     status = (await mcp(a.url, 'claude', a.token, 'tools/list')).status;
@@ -83,7 +83,10 @@ test('a closed shell\'s token is refused (401) and changes nothing, while a live
     await new Promise((r) => setTimeout(r, 50));
   }
   expect(status).toBe(401);
-  test.info().annotations.push({ type: 'revoke-latency-ms', description: String(Date.now() - killedAt) });
+  const latency = Date.now() - killedAt;
+  test.info().annotations.push({ type: 'revoke-latency-ms', description: String(latency) });
+  // revoked as the shell closes, not at the 3 s SIGKILL fallback (O1)
+  expect(latency, 'token refused within ~1 s of closing the shell').toBeLessThan(1000);
   const refused = await send(a.url, a.token, 'a after close');
   expect(refused.status).toBe(401);
   expect(refused.body).toBe('{"error":"unauthorized"}');
