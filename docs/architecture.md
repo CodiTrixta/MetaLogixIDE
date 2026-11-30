@@ -1824,7 +1824,7 @@ Claude Code, Codex and opencode in a local metaIDE shell four tools:
 | Logic | `src/main/agent-bus/identity-registry.ts` | In-memory per-shell-generation tokens, stored as SHA-256 hashes. |
 | Logic | `src/main/agent-bus/bus-decorator.ts` | PTY spawn decorator. Sets `METAIDE_BUS_*` variables, adds agent options after argv[0], or hands a plain shell to the shell rewriter. Runs after the Claude `--settings` decorator (`src/main/services.ts:150-157`). |
 | Logic | `src/main/agent-bus/integrations/` | The Claude plugin (`--plugin-dir`, `.mcp.json`, PreToolUse allow hook for the four tools), the Codex `-c` options and the opencode config (`OPENCODE_CONFIG`, `--standalone`). |
-| Logic | `src/main/agent-bus/shell-integration/` | zsh (`ZDOTDIR`) and bash (`--init-file`) startup files that run the user's files and then define `claude`, `codex` and `opencode` functions. |
+| Logic | `src/main/agent-bus/shell-integration/` | zsh (`ZDOTDIR`) and bash (`--posix` + `ENV` for login shells, `--init-file` otherwise) startup files that run the user's files and then define `claude`, `codex` and `opencode` functions. |
 | IO | `src/main/agent-bus/files.ts` | Writes the private files under `~/.metaide/agent-bus/` only, atomically, files 0600 and folders 0700. |
 | Logic | `src/main/agent-bus/connect-watch.ts` | Logs a warning when a detected agent has not connected after 30 s, with the first matching reason. |
 | Logic and IO | `src/main/agent-bus/legacy-block.ts`, `legacy-blocks.ts` | Classifies and strips an old block. Removes only an exact match of a block that v1 to v4 wrote. |
@@ -2367,5 +2367,5 @@ the whole side falls back to escaped plain text.
   session in its shared background service, which does not see the
   shell's environment.
 - **Shell integration for hand-typed agents.** zsh gets a private
-  `ZDOTDIR` and bash `--init-file`. Both run the user's own startup files
+  `ZDOTDIR` and bash (`--posix` with `ENV` for login shells, `--init-file` for the rest). Both run the user's own startup files
   first. A user alias or function of the same name wins and is logged.
