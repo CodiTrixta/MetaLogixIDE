@@ -80,19 +80,33 @@ function bearerOf(req: IncomingMessage): string | null {
   return BEARER.exec(req.headers.authorization ?? '')?.[1] ?? null;
 }
 
-/** Sliding one-second window per shell. */
-function createRateGate(perSecond: number, now: () => number): (key: string) => boolean {
+/** A per-shell request budget: `allow` spends one request from the key's window; `size` counts the keys it tracks. */
+export interface RateGate {
+  allow(key: string): boolean;
+  size(): number;
+}
+
+/** Sliding one-second window per shell; a shell whose window has emptied is forgotten on the next request. */
+export function createRateGate(perSecond: number, now: () => number): RateGate {
   const hits = new Map<string, number[]>();
-  return (key) => {
-    const t = now();
-    const recent = (hits.get(key) ?? []).filter((at) => t - at < RATE_WINDOW_MS);
-    if (recent.length >= perSecond) {
+  const prune = (t: number): void => {
+    for (const [key, at] of hits)
+      if (t - (at[at.length - 1] ?? -Infinity) >= RATE_WINDOW_MS) hits.delete(key);
+  };
+  return {
+    allow(key) {
+      const t = now();
+      prune(t);
+      const recent = (hits.get(key) ?? []).filter((at) => t - at < RATE_WINDOW_MS);
+      if (recent.length >= perSecond) {
+        hits.set(key, recent);
+        return false;
+      }
+      recent.push(t);
       hits.set(key, recent);
-      return false;
-    }
-    recent.push(t);
-    hits.set(key, recent);
-    return true;
+      return true;
+    },
+    size: () => hits.size,
   };
 }
 
@@ -147,7 +161,7 @@ function sendError(
 interface Gate {
   allowedHosts: Set<string>;
   limits: BusHttpLimits;
-  rate: (key: string) => boolean;
+  rate: RateGate;
   resolve: BusHttpDeps['resolve'];
 }
 
@@ -160,7 +174,7 @@ function admit(req: IncomingMessage, gate: Gate): BusRequestContext {
   if (req.headers.origin !== undefined) throw new GateError(403, 'forbidden');
   const shell = gate.resolve(bearerOf(req));
   if (!shell) throw new GateError(401, 'unauthorized');
-  if (!gate.rate(`${shell.projectId}:${shell.shellIndex}`))
+  if (!gate.rate.allow(`${shell.projectId}:${shell.shellIndex}`))
     throw new GateError(429, 'too many requests');
   return { projectId: shell.projectId, shellIndex: shell.shellIndex, family };
 }

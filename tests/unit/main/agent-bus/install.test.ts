@@ -424,3 +424,73 @@ describe('fix round', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
+
+describe('production defaults (gate M1)', () => {
+  it('the default skip-file reader gives the version hint when the skip file is missing and the skip reason when it is present, and the default remover deletes it on exit', async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { dirname, join } = await import('node:path');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const f = fakeServices();
+    f.services.homeDir = mkdtempSync(join(tmpdir(), 'bus-skip-reader-'));
+    handle = await installAgentBus(f.asServices, {
+      writeFiles: vi.fn(async () => undefined),
+      env: {},
+    });
+    const other = { projectId: 7, shellIndex: 2 };
+    handle!.issue(SHELL);
+    handle!.issue(other);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'g1', agent: null });
+    f.services.ptyManager.emit('spawn', { ...other, pid: 2, generation: 'g2', agent: null });
+    const skip = handle!.skipFilePath(SHELL)!;
+    mkdirSync(dirname(skip), { recursive: true });
+    writeFileSync(skip, 'claude\talias\n');
+    for (const l of f.trackerListeners) {
+      l({ ...SHELL, agent: 'claude', state: 'idle' });
+      l({ ...other, agent: 'claude', state: 'idle' });
+    }
+    vi.advanceTimersByTime(30_000);
+    expect(log.warn).toHaveBeenCalledWith(
+      '[agent-bus] claude in shell 1 has not connected to metaIDE tools: user alias for claude',
+      { projectId: 7 },
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      '[agent-bus] claude in shell 2 has not connected to metaIDE tools: agent older than 2.1.332 or user config overrides',
+      { projectId: 7 },
+    );
+    f.services.ptyManager.emit('exit', { ...SHELL, generation: 'g1', code: 0 });
+    expect(existsSync(skip)).toBe(false);
+    rmSync(f.services.homeDir, { recursive: true, force: true });
+  });
+
+  it('set_status is refused when metaIDE has no intent watcher', async () => {
+    const f = fakeServices();
+    (f.services as { intent: unknown }).intent = undefined;
+    handle = await installAgentBus(f.asServices, { ...fileOps(), env: {} });
+    const { token } = handle!.issue(SHELL);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'g', agent: 'claude' });
+    const reply = await post(
+      `${handle!.baseUrl()}/claude`,
+      token,
+      toolCall('set_status', { text: 'x' }),
+      MODERN,
+    );
+    expect(reply.json.result?.content[0]?.text).toBe('refused: status is unavailable');
+  });
+
+  it('stop twice resolves and closes the server once', async () => {
+    const { startBusHttpServer } = await import('@main/agent-bus/http-server');
+    const f = fakeServices();
+    const close = vi.fn<() => Promise<void>>();
+    const startServer: typeof startBusHttpServer = async (deps) => {
+      const real = await startBusHttpServer(deps);
+      close.mockImplementation(real.close);
+      return { ...real, close };
+    };
+    const started = (await installAgentBus(f.asServices, { ...fileOps(), env: {}, startServer }))!;
+    await expect(started.stop()).resolves.toBeUndefined();
+    await expect(started.stop()).resolves.toBeUndefined();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(f.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

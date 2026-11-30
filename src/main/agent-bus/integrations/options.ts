@@ -6,10 +6,10 @@
  * Pure; every call returns fresh objects.
  */
 import { CLAUDE_BUS_ARGS, type AgentOptions } from '../contract';
-
-const NO_ENV = (): Record<string, string> => ({});
 import { codexArgs } from './codex-args';
 import { OPENCODE_CONFIG_ENV } from './opencode-config';
+
+const NO_ENV = (): Record<string, string> => ({});
 
 /** See the module docblock. */
 export const optionsFor: AgentOptions = (agent, ctx) => {

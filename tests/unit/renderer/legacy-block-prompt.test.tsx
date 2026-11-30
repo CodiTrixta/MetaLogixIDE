@@ -121,6 +121,12 @@ describe('LegacyBlockPrompt', () => {
     expect(calls('agent-bus:legacy-decline')).toEqual([]);
   });
 
+  it('the icon-only "Not now" button carries a hover hint', async () => {
+    render(<LegacyBlockPrompt />);
+    offer({ projectId: 1, file: 'CLAUDE.md', removable: true });
+    expect((await screen.findByRole('button', { name: /not now/i })).getAttribute('title')).toBe('Not now');
+  });
+
   it('shows one offer at a time and ignores a repeat of the one on screen', async () => {
     render(<LegacyBlockPrompt />);
     offer({ projectId: 1, file: 'CLAUDE.md', removable: true });

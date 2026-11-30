@@ -355,3 +355,22 @@ describe('logging', () => {
     }
   });
 });
+
+describe('rate gate memory (gate L4)', () => {
+  it('forgets a shell once its window is empty, and keeps the ones still inside it', async () => {
+    const { createRateGate } = await import('@main/agent-bus/http-server');
+    let t = 0;
+    const rate = createRateGate(2, () => t);
+    expect(rate.allow('7:1')).toBe(true);
+    expect(rate.allow('7:2')).toBe(true);
+    expect(rate.size()).toBe(2);
+    t = 600;
+    expect(rate.allow('7:2')).toBe(true);
+    t = 1000;
+    expect(rate.allow('7:3')).toBe(true);
+    expect(rate.size()).toBe(2);
+    t = 5000;
+    expect(rate.allow('7:3')).toBe(true);
+    expect(rate.size()).toBe(1);
+  });
+});
