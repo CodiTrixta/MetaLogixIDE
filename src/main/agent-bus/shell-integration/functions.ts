@@ -6,7 +6,7 @@
  * Pure: no I/O, and no path or user data is interpolated; every expansion happens in the shell.
  */
 import { relative } from 'node:path';
-import { BUS_ENV, CLAUDE_BUS_ARGS, CODEX_BUS_ARGS, busPaths } from '../contract';
+import { BUS_ENV, CLAUDE_BUS_ARGS, CODEX_BUS_ARGS, OPENCODE_PASSTHROUGH_SUBCOMMANDS, OPENCODE_STANDALONE, busPaths } from '../contract';
 
 /** The two shells that get the integration. */
 export type ShellDialect = 'zsh' | 'bash';
@@ -58,18 +58,22 @@ function guarded(name: AgentName, tokenBody: string[]): string[] {
   ];
 }
 
+/** `opencodeNeedsStandalone` in shell form: a passthrough subcommand, or `--standalone` anywhere, leaves argv alone. */
 function opencodeBody(dialect: ShellDialect): string[] {
   const cfg = `OPENCODE_CONFIG="${underRoot((p) => p.opencodeConfig)}" command opencode`;
   return [
     'if [ -n "${OPENCODE_CONFIG-}" ]; then',
     `  ${skipLine(dialect, 'opencode', 'override')}`,
     '  command opencode "$@"',
-    'elif [ "$#" -eq 0 ]; then',
-    `  ${cfg} "--standalone"`,
     'else',
-    '  case "$1" in',
-    `    -*|run) ${cfg} "--standalone" "$@" ;;`,
-    `    *) ${cfg} "$@" ;;`,
+    '  case "${1-}" in',
+    `    ${OPENCODE_PASSTHROUGH_SUBCOMMANDS.join('|')}) ${cfg} "$@" ;;`,
+    '    *)',
+    '      local _metaide_arg',
+    '      for _metaide_arg in "$@"; do',
+    `        if [ "$_metaide_arg" = ${quoteArg(OPENCODE_STANDALONE)} ]; then ${cfg} "$@"; return; fi`,
+    '      done',
+    `      ${cfg} ${quoteArg(OPENCODE_STANDALONE)} "$@" ;;`,
     '  esac',
     'fi',
   ];

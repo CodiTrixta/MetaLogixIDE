@@ -4,12 +4,10 @@
  * `{env:}` references, and no permission rules: opencode's default policy already allows the tools.
  * Pure; no I/O.
  */
-import { BUS_ENV, SERVER_NAME, familyUrl, opencodeNeedsStandalone, type BusFile, type BusPaths } from '../contract';
+import { BUS_ENV, OPENCODE_STANDALONE, SERVER_NAME, familyUrl, opencodeNeedsStandalone, type BusFile, type BusPaths } from '../contract';
 
 /** The variable opencode reads its extra config file from. */
 export const OPENCODE_CONFIG_ENV = 'OPENCODE_CONFIG';
-
-const STANDALONE = '--standalone';
 
 /** The config file at `paths.opencodeConfig`, mode 0600. */
 export function opencodeConfigFile(paths: BusPaths): BusFile {
@@ -24,12 +22,11 @@ export function opencodeConfigFile(paths: BusPaths): BusFile {
 }
 
 /**
- * Adds `--standalone` when `opencodeNeedsStandalone(argv)` holds and the flag is not already there:
- * after `run` for `opencode run …`, otherwise right after argv[0]. Other subcommands are returned
+ * Adds `--standalone` right after argv[0] when `opencodeNeedsStandalone(argv)` holds (also before
+ * `run`; opencode reads it there). Subcommands and an argv that already has the flag are returned
  * unchanged. Returns a new array.
  */
 export function opencodeArgv(argv: readonly string[]): string[] {
-  if (!opencodeNeedsStandalone(argv) || argv.includes(STANDALONE)) return [...argv];
-  const at = argv[1] === 'run' ? 2 : 1;
-  return [...argv.slice(0, at), STANDALONE, ...argv.slice(at)];
+  if (!opencodeNeedsStandalone(argv)) return [...argv];
+  return [...argv.slice(0, 1), OPENCODE_STANDALONE, ...argv.slice(1)];
 }

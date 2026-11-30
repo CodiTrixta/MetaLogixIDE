@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { opencodeArgv, opencodeConfigFile, OPENCODE_CONFIG_ENV } from '@main/agent-bus/integrations/opencode-config';
-import { busPaths } from '@main/agent-bus/contract';
+import { busPaths, opencodeNeedsStandalone, OPENCODE_PASSTHROUGH_SUBCOMMANDS, OPENCODE_STANDALONE } from '@main/agent-bus/contract';
 
 const paths = busPaths('/home/u');
 
@@ -38,32 +38,49 @@ describe('opencodeConfigFile', () => {
   });
 });
 
-describe('opencodeArgv — --standalone only per the argv[1] rule', () => {
+describe('opencodeArgv — --standalone right after argv[0] for every session form', () => {
   it.each([
     [['opencode'], ['opencode', '--standalone']],
     [['opencode', '--continue'], ['opencode', '--standalone', '--continue']],
     [['opencode', '-c'], ['opencode', '--standalone', '-c']],
     [['/usr/bin/opencode', '--prompt', 'hi'], ['/usr/bin/opencode', '--standalone', '--prompt', 'hi']],
-    [['opencode', 'run', 'hello'], ['opencode', 'run', '--standalone', 'hello']],
-    [['opencode', 'run'], ['opencode', 'run', '--standalone']],
+    [['opencode', 'run', 'hello'], ['opencode', '--standalone', 'run', 'hello']],
+    [['opencode', 'run'], ['opencode', '--standalone', 'run']],
   ])('%j -> %j', (argv, expected) => {
     expect(opencodeArgv(argv)).toEqual(expected);
   });
 
   it.each([
-    [['opencode', 'service', 'status']],
-    [['opencode', 'mcp', 'list']],
-    [['opencode', 'auth', 'login']],
-    [['opencode', 'serve']],
+    [['opencode', '.']],
+    [['opencode', '..']],
+    [['opencode', '/home/u/proj']],
+    [['opencode', '~/proj']],
+    [['opencode', './sub dir']],
+    [['opencode', 'myproj']],
     [['opencode', 'runner']],
-  ])('%j passes through untouched', (argv) => {
+    [['opencode', 'Service']],
+    [['opencode', '']],
+    [['opencode', 'proj', '--continue']],
+  ])('a project folder %j is a session too', (argv) => {
+    expect(opencodeArgv(argv)).toEqual([argv[0], '--standalone', ...argv.slice(1)]);
+  });
+
+  it.each(OPENCODE_PASSTHROUGH_SUBCOMMANDS.map((sub) => [['opencode', sub, 'x']]))('subcommand %j passes through untouched', (argv) => {
     expect(opencodeArgv(argv)).toEqual(argv);
+  });
+
+  it('passes through every subcommand opencode 2.4.3 lists except run', () => {
+    expect([...OPENCODE_PASSTHROUGH_SUBCOMMANDS].sort()).toEqual([
+      'acp', 'api', 'auth', 'debug', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'reload', 'serve', 'service',
+      'session', 'stats', 'uninstall', 'update', 'upgrade',
+    ]);
   });
 
   it.each([
     [['opencode', '--standalone']],
     [['opencode', '--continue', '--standalone']],
     [['opencode', 'run', '--standalone', 'x']],
+    [['opencode', '.', '--standalone']],
   ])('%j already standalone is not doubled', (argv) => {
     expect(opencodeArgv(argv)).toEqual(argv);
   });
@@ -72,5 +89,18 @@ describe('opencodeArgv — --standalone only per the argv[1] rule', () => {
     const argv = ['opencode', 'run', 'x'];
     opencodeArgv(argv);
     expect(argv).toEqual(['opencode', 'run', 'x']);
+  });
+});
+
+describe('opencodeNeedsStandalone', () => {
+  it.each([
+    [['opencode'], true], [['opencode', '.'], true], [['opencode', 'run'], true], [['opencode', '-s', 'id'], true],
+    [['opencode', 'mcp', 'list'], false], [['opencode', '--standalone'], false], [['opencode', 'x', '--standalone'], false],
+  ])('%j -> %s', (argv, expected) => {
+    expect(opencodeNeedsStandalone(argv)).toBe(expected);
+  });
+
+  it('uses the flag opencode documents', () => {
+    expect(OPENCODE_STANDALONE).toBe('--standalone');
   });
 });

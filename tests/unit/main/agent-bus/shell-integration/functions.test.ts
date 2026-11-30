@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentFunctions, AGENT_FUNCTION_NAMES, type ShellDialect } from '@main/agent-bus/shell-integration/functions';
+import { OPENCODE_PASSTHROUGH_SUBCOMMANDS } from '@main/agent-bus/contract';
 
 const DIALECTS: ShellDialect[] = ['zsh', 'bash'];
 
@@ -86,9 +87,26 @@ describe('agentFunctions', () => {
     it('opencode scopes OPENCODE_CONFIG to the one command and adds --standalone per the argv rule', () => {
       const b = body(script, 'opencode');
       const cfg = 'OPENCODE_CONFIG="${METAIDE_BUS_ROOT-}/opencode.json" command opencode';
-      expect(b).toContain(`elif [ "$#" -eq 0 ]; then\n        ${cfg} "--standalone"\n`);
-      expect(b).toContain(`case "$1" in\n          -*|run) ${cfg} "--standalone" "$@" ;;\n          *) ${cfg} "$@" ;;\n        esac`);
+      expect(b).toContain([
+        '      else',
+        '        case "${1-}" in',
+        `          ${OPENCODE_PASSTHROUGH_SUBCOMMANDS.join('|')}) ${cfg} "$@" ;;`,
+        '          *)',
+        '            local _metaide_arg',
+        '            for _metaide_arg in "$@"; do',
+        `              if [ "$_metaide_arg" = "--standalone" ]; then ${cfg} "$@"; return; fi`,
+        '            done',
+        `            ${cfg} "--standalone" "$@" ;;`,
+        '        esac',
+        '      fi',
+      ].join('\n'));
       expect(b).not.toMatch(/export|typeset -x|declare -x/);
+    });
+
+    it('opencode takes the passthrough subcommands from the contract, without run', () => {
+      const pattern = /case "\$\{1-\}" in\n\s+([a-z|]+)\)/.exec(body(script, 'opencode'))?.[1];
+      expect(pattern?.split('|')).toEqual([...OPENCODE_PASSTHROUGH_SUBCOMMANDS]);
+      expect(pattern?.split('|')).not.toContain('run');
     });
 
     it('opencode defers to a user OPENCODE_CONFIG and records the override', () => {

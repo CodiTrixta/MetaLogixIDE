@@ -134,10 +134,28 @@ export function CLAUDE_BUS_ARGS(pluginDir: string): string[] {
   return ['--plugin-dir', pluginDir];
 }
 
-/** True when argv[1] is absent, a flag, or `run`: the opencode forms that need `--standalone`. */
+/** opencode's flag for a private server that sees the shell's environment, instead of the shared background service. */
+export const OPENCODE_STANDALONE = '--standalone';
+
+/**
+ * The opencode 2.4.3 subcommands (`opencode --help`) that do not start a session, so they are passed
+ * through untouched. `run` is not here: it starts a session and needs `OPENCODE_STANDALONE`.
+ */
+export const OPENCODE_PASSTHROUGH_SUBCOMMANDS = [
+  'upgrade', 'update', 'uninstall', 'acp', 'api', 'debug', 'auth', 'mcp', 'plugin', 'models',
+  'stats', 'mini', 'session', 'service', 'reload', 'machine', 'pair', 'serve',
+] as const;
+
+/**
+ * True when the opencode argv starts a session and does not already carry `OPENCODE_STANDALONE`.
+ * A session is argv[1] absent, a flag, `run`, or a project folder: opencode reads any first word
+ * that is not one of its subcommands as the folder, so the rule is a pure word match with no fs
+ * call. The flag then goes right after argv[0]. The shell functions apply the same rule.
+ */
 export function opencodeNeedsStandalone(argv: readonly string[]): boolean {
+  if (argv.includes(OPENCODE_STANDALONE)) return false;
   const first = argv[1];
-  return first === undefined || first.startsWith('-') || first === 'run';
+  return first === undefined || !(OPENCODE_PASSTHROUGH_SUBCOMMANDS as readonly string[]).includes(first);
 }
 
 /** Test hook: when set to `1` the service refuses to start, to prove shells and the outbox still work. */

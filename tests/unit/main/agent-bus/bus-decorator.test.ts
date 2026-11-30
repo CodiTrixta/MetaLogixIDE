@@ -228,7 +228,10 @@ describe('opencode', () => {
   it.each([
     [['opencode'], ['opencode', '--standalone']],
     [['opencode', '--continue'], ['opencode', '--standalone', '--continue']],
-    [['opencode', 'run', 'hi'], ['opencode', 'run', '--standalone', 'hi']],
+    [['opencode', 'run', 'hi'], ['opencode', '--standalone', 'run', 'hi']],
+    [['opencode', '.'], ['opencode', '--standalone', '.']],
+    [['opencode', '/home/u/proj'], ['opencode', '--standalone', '/home/u/proj']],
+    [['opencode', 'models'], ['opencode', 'models']],
     [['opencode', 'service', 'status'], ['opencode', 'service', 'status']],
     [['opencode', 'mcp', 'list'], ['opencode', 'mcp', 'list']],
   ])('%j -> %j with OPENCODE_CONFIG', (argv, expected) => {

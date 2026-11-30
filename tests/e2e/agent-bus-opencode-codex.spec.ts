@@ -91,10 +91,11 @@ for (const kind of ['zsh', 'bash'] as const) {
     await typeLine(h.win, pid, s, 'exit');
     await waitIdleShell(h.win, pid, s);
 
-    // `run` needs --standalone; other subcommands (S5 argv side) pass through untouched
+    // `run` and a project folder need --standalone; other subcommands (S5 argv side) pass through untouched
     const runs: Array<[string, string[]]> = [
       ['opencode run hello', ['--standalone', 'run', 'hello']],
       ['opencode --model m', ['--standalone', '--model', 'm']],
+      ['opencode .', ['--standalone', '.']],
       ['opencode mcp list', ['mcp', 'list']],
       ['opencode service status', ['service', 'status']],
     ];
@@ -181,7 +182,7 @@ test('launch-setting Codex and opencode get the options from the spawn decorator
   const ocRun = await launchCliShell(h.win, pid, [h.shims.opencode, 'run', 'hello'], 'opencode-run');
   opened.push(ocRun);
   out = await waitOut(h.win, pid, ocRun, /OPENCODE-BUS .*/);
-  expect(lastJsonLine(out, 'OPENCODE-ARGV')).toEqual(['run', '--standalone', 'hello']);
+  expect(lastJsonLine(out, 'OPENCODE-ARGV')).toEqual(['--standalone', 'run', 'hello']);
   const ocMcp = await launchCliShell(h.win, pid, [h.shims.opencode, 'mcp', 'list'], 'opencode-mcp');
   opened.push(ocMcp);
   out = await waitOut(h.win, pid, ocMcp, /OPENCODE-BUS .*/);
