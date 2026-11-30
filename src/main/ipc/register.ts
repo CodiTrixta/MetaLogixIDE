@@ -1763,6 +1763,12 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     return { ok: true as const, appended: res.appended, file: res.file };
   },
 
+  /** STUB until slice A3: removes an unedited old chat-bus block. */
+  'agent-bus:legacy-remove': async () => ({ removed: false as const, reason: 'missing' as const }),
+
+  /** STUB until slice A3: remembers a Keep choice. */
+  'agent-bus:legacy-decline': async () => ({ ok: true as const }),
+
   /**
    * Bootstrap list of every live agent intent for the given project.
    * Returns an empty list before the intent watcher has attached (early

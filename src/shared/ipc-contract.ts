@@ -284,6 +284,19 @@ export interface IpcContract extends MetaprojectIpc {
     response: { ok: true; appended: boolean; file: string };
   };
   /**
+   * Remove the old `# metaide-chat-bus@vN` block from a project's CLAUDE.md / AGENTS.md.
+   * Re-checks the file at click time; only an unedited, known block is removed.
+   */
+  'agent-bus:legacy-remove': {
+    request: { projectId: number; file: 'CLAUDE.md' | 'AGENTS.md' };
+    response: { removed: true } | { removed: false; reason: 'edited' | 'missing' };
+  };
+  /** The user chose Keep: remember the project and never offer again. */
+  'agent-bus:legacy-decline': {
+    request: { projectId: number };
+    response: { ok: true };
+  };
+  /**
    * Snapshot of every live agent intent on a project — one entry per
    * `(agent, shell)`. The renderer bootstraps with this and then subscribes
    * to `intent:changed` for deltas. Returns an empty list when the project
@@ -681,6 +694,8 @@ export interface IpcEvents extends MetaprojectEvents {
   'story:features:changed': { projectId: number; feature: import('./story-feature').StoryFeature | null };
   /** A new chat entry was appended (or an existing one updated with cap-held delivery metadata). */
   'chat:changed': { projectId: number; entry: import('./chat').ChatEntry };
+  /** An old chat-bus block was found in a local project's file; ask the user whether to remove it. */
+  'agent-bus:legacy-offer': { projectId: number; file: 'CLAUDE.md' | 'AGENTS.md'; removable: boolean };
   /** A shell's status badge text changed — one entry per shift. The
    *  renderer keeps the latest-per-(agent,shell) and rolls its own idle
    *  timers from `update.ts`. */

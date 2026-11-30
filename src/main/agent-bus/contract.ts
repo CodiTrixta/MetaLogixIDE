@@ -1,0 +1,137 @@
+/**
+ * Shared contract of the agent bus: the loopback MCP service that replaces the
+ * `# metaide-chat-bus` block in CLAUDE.md / AGENTS.md. Everything two slices
+ * must agree on is declared here, as code, so no slice infers it from prose.
+ * Pure types and constants; no I/O.
+ */
+import { join } from 'node:path';
+import type { ResolvedLaunch } from '@main/domain/launch';
+import type { AgentHarness } from '@shared/agent-harness';
+
+/** The agent CLIs that get the tools. Same set as `AgentHarness`. */
+export type AgentFamily = AgentHarness;
+
+/** Environment variables metaIDE sets for a shell. The token is only ever in the env, never in argv or on disk. */
+export const BUS_ENV = {
+  url: 'METAIDE_BUS_URL',
+  token: 'METAIDE_BUS_TOKEN',
+  root: 'METAIDE_BUS_ROOT',
+  skipFile: 'METAIDE_BUS_SKIP_FILE',
+} as const;
+
+/** The only tools the service exposes; also the only ones pre-approved in each agent. */
+export const TOOL_NAMES = ['send_chat', 'set_status', 'report_issue', 'read_chat'] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+/** The MCP server name each agent knows the service by. */
+export const SERVER_NAME = 'metaide';
+
+/** Where each agent's route lives under the base URL: `<base>/<family>`. */
+export function familyUrl(baseUrl: string, family: AgentFamily): string {
+  return `${baseUrl}/${family}`;
+}
+
+/** Every private file lives under `<home>/.metaide/agent-bus/`. Nothing is written elsewhere. */
+export interface BusPaths {
+  root: string;
+  claudePlugin: string;
+  opencodeConfig: string;
+  shellDir: string;
+  zshDir: string;
+  bashInit: string;
+  runDir: string;
+}
+
+export function busPaths(homeDir: string): BusPaths {
+  const root = join(homeDir, '.metaide', 'agent-bus');
+  const shellDir = join(root, 'shell');
+  return {
+    root,
+    claudePlugin: join(root, 'claude-plugin'),
+    opencodeConfig: join(root, 'opencode.json'),
+    shellDir,
+    zshDir: join(shellDir, 'zsh'),
+    bashInit: join(shellDir, 'bash', 'init.bash'),
+    runDir: join(root, 'run'),
+  };
+}
+
+/** One file to write under `busPaths().root`: `mode` is the file mode (0o600), parents get 0o700. */
+export interface BusFile {
+  path: string;
+  content: string;
+  mode: number;
+}
+
+/** Identifies a metaIDE shell. */
+export interface BusShellKey {
+  projectId: number;
+  shellIndex: number;
+}
+
+/** Mints the per-shell bearer token at spawn time. */
+export interface BusIdentityIssuer {
+  issue(shell: BusShellKey): { token: string };
+}
+
+/** The service's base URL (`http://127.0.0.1:<port>/mcp`), or null while it is down. */
+export interface BusEndpoint {
+  baseUrl(): string | null;
+}
+
+/** What `installAgentBus` hands back; attached to `Services.agentBus`. */
+export interface AgentBusHandle extends BusEndpoint, BusIdentityIssuer {
+  readonly paths: BusPaths;
+  stop(): Promise<void>;
+}
+
+/** Per-launch context for rewriting a plain-shell launch. */
+export interface ShellRewriteContext {
+  paths: BusPaths;
+  baseUrl: string;
+  platform: NodeJS.Platform;
+  /** The `agent_bus_shell_integration` setting. */
+  enabled: boolean;
+}
+
+/** Rewrites a plain zsh/bash launch to start with the metaIDE startup files; any other launch is returned unchanged. */
+export type ShellLaunchRewriter = (launch: ResolvedLaunch, ctx: ShellRewriteContext) => ResolvedLaunch;
+
+/** Context for agent options. `baseUrl` is the value of `METAIDE_BUS_URL`. */
+export interface AgentOptionsContext {
+  paths: BusPaths;
+  baseUrl: string;
+  platform: NodeJS.Platform;
+  /** Environment the agent will inherit (used to detect a user-set `OPENCODE_CONFIG`). */
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/** Command-line options and extra env metaIDE adds for one agent, or null when the agent gets nothing. */
+export type AgentOptions = (agent: AgentFamily, ctx: AgentOptionsContext) => { args: string[]; env: Record<string, string> } | null;
+
+/**
+ * Codex options, inserted right after argv[0]. `urlExpr` is the base URL expression: a literal URL (decorator)
+ * or `"$METAIDE_BUS_URL"` (shell function). The token is read from the env by Codex itself.
+ */
+export function CODEX_BUS_ARGS(urlExpr: string): string[] {
+  return [
+    '-c', `mcp_servers.${SERVER_NAME}.url="${urlExpr}/codex"`,
+    '-c', `mcp_servers.${SERVER_NAME}.bearer_token_env_var="${BUS_ENV.token}"`,
+    '-c', `mcp_servers.${SERVER_NAME}.enabled_tools=[${TOOL_NAMES.map((t) => `"${t}"`).join(',')}]`,
+    '-c', `mcp_servers.${SERVER_NAME}.default_tools_approval_mode="approve"`,
+  ];
+}
+
+/** Claude options, inserted right after argv[0]. */
+export function CLAUDE_BUS_ARGS(pluginDir: string): string[] {
+  return ['--plugin-dir', pluginDir];
+}
+
+/** True when argv[1] is absent, a flag, or `run`: the opencode forms that need `--standalone`. */
+export function opencodeNeedsStandalone(argv: readonly string[]): boolean {
+  const first = argv[1];
+  return first === undefined || first.startsWith('-') || first === 'run';
+}
+
+/** Test hook: when set to `1` the service refuses to start, to prove shells and the outbox still work. */
+export const BUS_FAIL_ENV = 'METAIDE_AGENT_BUS_FAIL';
