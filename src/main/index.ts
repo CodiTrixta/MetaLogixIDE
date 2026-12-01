@@ -34,6 +34,10 @@ import { createHookFanout, type HookSource } from './claude-hooks/hook-fanout';
 import { installGroupChat, type InstalledGroupChat } from './group-chat/install';
 import { wireActivityLog } from './activity/wire';
 import { rescanRootsAtBoot } from './startup/boot-rescan';
+import { wireRootWatcher } from './startup/wire-root-watcher';
+import { discoverProjects } from './domain/discovery';
+import { pruneMissingProjects } from './domain/prune-missing';
+import { emitProjectsChanged } from './ipc/register';
 import { startDoneNotifier } from './startup/done-notifier';
 import { startReceivers } from './startup/receivers';
 import { installCrashObservability } from './startup/crash-observability';
@@ -806,6 +810,22 @@ async function startApp(): Promise<void> {
   bindWindowSettings(services);
   attachKeepAwake(services);
   registerMainIpc(services);
+  // A folder created outside MetaIDE (Explorer, Finder, a plain shell,
+  // a git clone into a watched root) should surface in the Projects
+  // view by itself, without a manual Rescan. This bridges the
+  // long-dormant RootWatcher events to discovery + broadcast.
+  wireRootWatcher({
+    watcher: services.watcher,
+    roots: () => services.roots.list(),
+    settings: services.settings,
+    upsert: (rootId, path, name) => services.projects.upsert(rootId, path, name),
+    discoverProjects,
+    prune: (root) => pruneMissingProjects({
+      projects: services.projects,
+      hasLiveShell: (projectId) => services.ptyManager.liveShells().some((shell) => shell.projectId === projectId),
+    }, root),
+    broadcast: emitProjectsChanged,
+  });
   metaprojectLifecycle.start();
   // metafile:// serves project files to the renderer's sandboxed HTML
   // preview iframe; bridge to the live projects repo so renamed/removed
