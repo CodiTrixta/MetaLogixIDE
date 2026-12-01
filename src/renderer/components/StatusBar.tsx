@@ -37,10 +37,14 @@ interface StatusBarProps {
    *  folder is unlinked so the fix is one hop away. Omitting it hides the
    *  "Bind" chip (there's no action to offer), leaving only the linked view. */
   readonly onOpenProjectSettings?: (() => void) | null;
+  /** Opens the "Report a bug / Leave feedback" dialog; when omitted the
+   *  button is hidden. A visible entry point here makes the dialog
+   *  discoverable to users who don't know the command palette shortcut. */
+  readonly onReportFeedback?: (() => void) | null;
 }
 
 /** The window's bottom bar: project, metaproject binding, active agent, git branch, shells chip, port chips, the ⌘K palette hint and the app version. */
-export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activeAgent, activeAgentState, onOpenProjectSettings }: StatusBarProps): React.JSX.Element {
+export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activeAgent, activeAgentState, onOpenProjectSettings, onReportFeedback }: StatusBarProps): React.JSX.Element {
   const { status: localGit } = useGitStatus(project?.id ?? null);
   const git = { ...localGit, changedCount: Object.keys(localGit.files).length };
   const showPorts = useShowStatusBarPorts();
@@ -103,6 +107,18 @@ export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activ
         </span>
       )}
       <span className="ml-auto min-w-0 overflow-hidden flex items-center gap-3 opacity-70 whitespace-nowrap">
+        {onReportFeedback && (
+          <button
+            type="button"
+            onClick={onReportFeedback}
+            aria-label="Report a bug / Leave feedback"
+            title="Report a bug / Leave feedback"
+            data-testid="statusbar-feedback"
+            className="flex items-center text-[--text-muted] hover:text-[--text] pressable"
+          >
+            <BugIcon />
+          </button>
+        )}
         <PaletteHint onOpen={onOpenPalette} platform={platform} />
         {version && (
           <>
@@ -285,6 +301,27 @@ function BranchIcon() {
       <circle cx="6" cy="6" r="2.5" />
       <circle cx="18" cy="18" r="2.5" />
       <path d="M6 8.5v4a4 4 0 0 0 4 4h5.5" />
+    </svg>
+  );
+}
+
+function BugIcon() {
+  return (
+    <svg
+      width={ICON_SIZE.sm} height={ICON_SIZE.sm} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    >
+      <path d="M8 2l1.5 1.5" />
+      <path d="M16 2l-1.5 1.5" />
+      <path d="M12 20v-9" />
+      <path d="M8 9h8" />
+      <path d="M6 13H3" />
+      <path d="M18 13h3" />
+      <path d="M5 6l3 3" />
+      <path d="M19 6l-3 3" />
+      <path d="M5 20l3-3" />
+      <path d="M19 20l-3-3" />
+      <rect x="8" y="6" width="8" height="12" rx="4" />
     </svg>
   );
 }

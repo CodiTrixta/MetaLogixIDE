@@ -1369,6 +1369,7 @@ function MainApp() {
                     onOpenPalette={() => openPalette('')}
                     keepAwake={keepAwake}
                     onOpenProjectSettings={selected ? () => openProjectSettings(selected) : null}
+                    onReportFeedback={() => setFeedbackOpen(true)}
                   />
                 </div>
               </m.div>
