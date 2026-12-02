@@ -1,3 +1,4 @@
+import type { PromptCacheStatus } from './prompt-cache';
 import type { Project, Root, AliveShellSummary, SettingsMap } from './types';
 import type { ClaudePermissionMode } from './claude-permission-mode';
 import type { ChromeFrostLevel, TerminalFrostMode, VibrancyMaterial } from './frosted-glass';
@@ -423,6 +424,12 @@ export interface IpcContract extends MetaprojectIpc {
   'app:get-log-path':       { request: undefined; response: { path: string } };
   /** Returns the app version (`app.getVersion()`) for the status-bar footer / About dialog. */
   'app:get-version':        { request: undefined; response: { version: string } };
+  /**
+   * Prompt cache status of one Claude shell for the status bar timer (METAI-13): when its last
+   * cached API request happened, the cache TTL, and how many tokens are cached. null when unknown
+   * (not Claude, no hook event yet, or no cached reply in the transcript).
+   */
+  'claude:prompt-cache':    { request: { projectId: number; shellIndex: number }; response: { status: PromptCacheStatus | null } };
   /** Reveals the log file in Finder / File Explorer. */
   'app:reveal-log-file':    { request: undefined; response: { ok: true } };
   /**
@@ -637,6 +644,8 @@ export interface IpcEvents extends MetaprojectEvents {
   'ports:changed':          { projectId: number; shellIndex: number; ports: number[] };
   /** An agent shell changed state; emitted after screen observation. */
   'agent-state:changed': AgentShellStateEntry;
+  /** A Claude shell's turn ended or session started, so its prompt cache status may have changed. */
+  'claude:prompt-cache-changed': { projectId: number; shellIndex: number };
   /**
    * Fired when the user clicks an OS notification for a live shell — the
    * generic "command finished" one or a Claude "needs input" / "finished"

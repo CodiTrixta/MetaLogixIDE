@@ -805,6 +805,10 @@ async function startApp(): Promise<void> {
   const agentStatus = attachAgentStatus(services);
   // The hook receiver holds ONE listener: fan it out once, for notifications and group chats.
   const hooks = createHookFanout(services.hookReceiver);
+  // Status bar prompt cache timer (METAI-13): learn each shell's transcript, nudge the UI after a turn.
+  hooks.onHook((hook) => {
+    if (services.promptCache?.observe(hook)) broadcast('claude:prompt-cache-changed', { ...hook.shell });
+  });
   const groupChat = installGroupChat({ services, hooks, broadcast });
   await rescanRootsAtBoot(services);
   bindWindowSettings(services);

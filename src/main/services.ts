@@ -12,6 +12,7 @@ import { applyClaudePermissionMode } from './domain/claude-permission-mode';
 import { CLAUDE_PERMISSION_MODE_ENV, isClaudePermissionMode } from '@shared/claude-permission-mode';
 import { SessionRegistry, type ShellKey } from './claude-hooks/session-registry';
 import { ClaudeHookReceiver } from './claude-hooks/receiver';
+import { PromptCacheTracker } from './claude-hooks/prompt-cache-tracker';
 import { ClaudeHookRuntime } from './claude-hooks/runtime';
 import { createLaunchDecorator } from './claude-hooks/launch-decorator';
 import { ViewedShells } from './notifications/viewed-shells';
@@ -45,6 +46,8 @@ export interface Services {
   hookReceiver: ClaudeHookReceiver;
   hookRuntime: ClaudeHookRuntime;
   hookHistory: ClaudeHookHistory;
+  /** Prompt cache warm/cold status per Claude shell, from hook transcript paths (METAI-13). */
+  promptCache?: PromptCacheTracker;
   /** Installed before the renderer can spawn a shell. */
   agentStatus: AgentStatusTracker | null;
   /** Group chats between agents; attached by `installGroupChat` at startup. */
@@ -158,7 +161,8 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
   });
   return {
     db, roots, projects, shells, settings, prompts, ptyManager, watcher,
-    hookSessions, hookReceiver, hookRuntime, hookHistory, agentStatus: null, groupChat: null,
+    hookSessions, hookReceiver, hookRuntime, hookHistory, agentStatus: null,
+    promptCache: new PromptCacheTracker({ homeDir: home, isLive: (shell) => hookSessions.currentId(shell) !== null }), groupChat: null,
     viewedShells: new ViewedShells(), remoteViewing: new RemoteViewing(), activity,
     noticeRouter: new NoticeRouter({ localIdleMs: () => activity.idleMs(Date.now()), now: () => Date.now() }),
     dropStaging, clipboardImage: createClipboardImage(), listMise: listMiseTasks, keepAwake: null,
