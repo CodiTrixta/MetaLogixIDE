@@ -144,8 +144,8 @@ export interface IpcContract extends MetaprojectIpc {
         shellIndex: number;
         projectName: string;
         pid: number;
-        cpuPercent: number;   // 0..~100+, from ps
-        memMB: number;        // resident set, MB
+        cpuPercent: number | null;   // % of one core (0..~100+); null until measurable (Windows: second sample)
+        memMB: number | null;        // resident / working set, MB; null when the process couldn't be sampled
         uptimeMs: number;
         idleMs: number;       // ms since last pty:data event
         launchName: string;   // e.g. "Claude", "Terminal"

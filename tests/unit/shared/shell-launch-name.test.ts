@@ -11,6 +11,13 @@ describe('shellLaunchName', () => {
     [[], 4, 'Shell 4'],
     [null, 5, 'Shell 5'],
     [undefined, 6, 'Shell 6'],
+    // METAI-16: Windows launch paths read like the tab, not as a full path.
+    [['C:\\Users\\x\\AppData\\Roaming\\npm\\claude.cmd', '--continue'], 0, 'Claude'],
+    [['C:\\Users\\x\\.local\\bin\\claude.exe'], 0, 'Claude'],
+    [['C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'], 1, 'Terminal'],
+    [['pwsh.exe', '-NoLogo'], 1, 'Terminal'],
+    [['C:\\Windows\\System32\\cmd.exe'], 1, 'Terminal'],
+    [['D:\\tools\\opencode.bat'], 2, 'Opencode'],
   ] as const)('%j at %i is "%s"', (argv, index, label) => {
     expect(shellLaunchName(argv, index)).toBe(label);
   });
