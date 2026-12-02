@@ -18,6 +18,8 @@ import type { Project, ProjectConfig, SettingsMap } from '@shared/types';
 import type { TasksDiscovery } from '@shared/tasks-contract';
 import { defaultShellArgv, defaultShellBin } from '@main/domain/shell';
 import { chooseEvictee } from '@main/pty/keep-alive';
+import { ProcessSampler } from '@main/pty/process-stats';
+import { shellLaunchName } from '@shared/shell-launch-name';
 import { applyClaudePermissionMode } from '@main/domain/claude-permission-mode';
 import { isClaudePermissionMode } from '@shared/claude-permission-mode';
 import type { P2PApi } from '../p2p/types';
@@ -79,6 +81,8 @@ import { readMetaIdeEnv, readMetaIdeCliProfiles } from '@main/domain/metaide-con
 
 const GIT_DIFF_KINDS: ReadonlySet<GitDiffKind> = new Set(['staged', 'unstaged', 'untracked']);
 const execFileAsync = promisify(execFile);
+/** Shell CPU/memory sampler; keeps Windows CPU times between popover refreshes. */
+const processSampler = new ProcessSampler(process.platform, (file, args, opts) => execFileAsync(file, args, opts));
 
 /** Spawn env overlay for a non-template spawn site: `templateEnv` ⊕ the project's interpolated variables. */
 function projectSpawnEnv(
@@ -864,20 +868,9 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
   'shells:live-stats': async (s) => {
     const live = s.ptyManager.liveShells();
     if (live.length === 0) return { shells: [] };
-    // One `ps` call for every alive pid — cheap on macOS/Linux (kernel-side
-    // process table lookup, no fork per pid). Format: `%CPU RSS_KB`.
-    const pids = live.map(l => String(l.pid)).join(',');
-    // Async so a `ps` slowed by agent load never stalls the main process; a non-zero exit rejects, giving no stats.
-    let statsByPid: Record<number, { cpu: number; rssKb: number }> = {};
-    try {
-      const r = await execFileAsync('ps', ['-o', 'pid=,%cpu=,rss=', '-p', pids], { encoding: 'utf8', timeout: 3000 });
-      for (const line of r.stdout.trim().split('\n')) {
-        const cols = line.trim().split(/\s+/);
-        if (cols.length < 3) continue;
-        const pid = Number(cols[0]); const cpu = Number(cols[1]); const rss = Number(cols[2]);
-        if (Number.isFinite(pid)) statsByPid[pid] = { cpu: Number.isFinite(cpu) ? cpu : 0, rssKb: Number.isFinite(rss) ? rss : 0 };
-      }
-    } catch { statsByPid = {}; }
+    // One sampling call for every alive pid (`ps` on macOS/Linux, `Get-Process` on Windows); async so a
+    // slow sample never stalls the main process. Pids it couldn't sample have no stats (METAI-16).
+    const statsByPid = await processSampler.sample(live.map(l => l.pid));
     const now = Date.now();
     const projectMap = new Map(s.projects.list().map(p => [p.id, p]));
     // Same launchName heuristic as useProjectShells so the popover reads
@@ -885,25 +878,23 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     const shellRows = s.shells.list();
     const shellsByKey = new Map(shellRows.map(r => [`${r.projectId}:${r.shellIndex}`, r]));
     const shells = live.map((l) => {
-      const st = statsByPid[l.pid] ?? { cpu: 0, rssKb: 0 };
+      const st = statsByPid.get(l.pid) ?? null;
       const idleMs = now - l.lastDataAt;
       const uptimeMs = now - l.startedAt;
-      // "Hanging" heuristic: alive > 30s, idle > 5 min, CPU under 1%.
-      // Deliberately conservative — we badge but don't auto-kill.
-      const hanging = uptimeMs > 30_000 && idleMs > 5 * 60_000 && st.cpu < 1;
+      // "Hanging" heuristic: alive > 30s, idle > 5 min, CPU under 1%. Deliberately conservative —
+      // we badge but don't auto-kill — and never without a real CPU reading.
+      const cpu = st?.cpuPercent ?? null;
+      const hanging = cpu !== null && uptimeMs > 30_000 && idleMs > 5 * 60_000 && cpu < 1;
       const shellRow = shellsByKey.get(`${l.projectId}:${l.shellIndex}`);
-      const bin = shellRow?.launchArgv?.[0] ?? '';
-      const base = bin.replace(/.*\//, '');
-      const launchName = base === '$SHELL' || /^(zsh|bash|sh|fish)$/.test(base)
-        ? 'Terminal'
-        : base ? base[0]!.toUpperCase() + base.slice(1) : `Shell ${l.shellIndex}`;
+      // Same label as the tab bar, so Windows launches like C:\…\claude.cmd read "Claude".
+      const launchName = shellLaunchName(shellRow?.launchArgv, l.shellIndex);
       return {
         projectId: l.projectId,
         shellIndex: l.shellIndex,
         projectName: projectMap.get(l.projectId)?.name ?? `#${l.projectId}`,
         pid: l.pid,
-        cpuPercent: st.cpu,
-        memMB: Math.round(st.rssKb / 1024),
+        cpuPercent: cpu,
+        memMB: st ? Math.round(st.rssKb / 1024) : null,
         uptimeMs, idleMs,
         launchName,
         hanging,

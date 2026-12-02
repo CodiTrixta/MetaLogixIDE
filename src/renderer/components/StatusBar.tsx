@@ -20,7 +20,8 @@ import { Tooltip } from './Tooltip';
 
 interface LiveShell {
   projectId: number; shellIndex: number; projectName: string; pid: number;
-  cpuPercent: number; memMB: number; uptimeMs: number; idleMs: number;
+  /** null until measurable (on Windows, from the second refresh) or when the process couldn't be sampled. */
+  cpuPercent: number | null; memMB: number | null; uptimeMs: number; idleMs: number;
   launchName: string; hanging: boolean;
 }
 
@@ -183,9 +184,9 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
   // For the chip label we sum CPU across shells when known; when the
   // popover has never been opened we don't have live data yet, so fall
   // back to just the alive count.
-  const totalCpu = shells.reduce((n, s) => n + s.cpuPercent, 0);
+  const totalCpu = shells.reduce((n, s) => n + (s.cpuPercent ?? 0), 0);
   const anyHanging = shells.some((s) => s.hanging);
-  const anyHot     = shells.some((s) => s.cpuPercent > 70);
+  const anyHot     = shells.some((s) => (s.cpuPercent ?? 0) > 70);
 
   async function killShell(s: LiveShell) {
     if (!window.confirm(`Kill ${s.launchName} in ${s.projectName}? (shell ${s.shellIndex}, pid ${s.pid})`)) return;
@@ -237,7 +238,7 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
             {shells.map((s) => {
               const uptime = fmtDuration(s.uptimeMs);
               const idle   = fmtDuration(s.idleMs);
-              const hot    = s.cpuPercent > 70;
+              const hot    = (s.cpuPercent ?? 0) > 70;
               return (
                 <div
                   key={`${s.projectId}:${s.shellIndex}`}
@@ -259,8 +260,8 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
                       <span>pid {s.pid}</span>
                       <span>up {uptime}</span>
                       <span>idle {idle}</span>
-                      <span className={hot ? 'text-amber-400' : ''}>{s.cpuPercent.toFixed(1)}% cpu</span>
-                      <span>{s.memMB} MB</span>
+                      <span className={hot ? 'text-amber-400' : ''}>{s.cpuPercent === null ? '–' : `${s.cpuPercent.toFixed(1)}%`} cpu</span>
+                      <span>{s.memMB === null ? '–' : `${s.memMB} MB`}</span>
                     </div>
                   </div>
                   <button
