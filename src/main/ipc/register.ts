@@ -1079,6 +1079,9 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
   },
   'app:get-log-path': async () => ({ path: log.transports.file.getFile().path }),
   'app:get-version':  async () => ({ version: app.getVersion() }),
+  'claude:prompt-cache': async (s, { projectId, shellIndex }) => ({
+    status: (await s.promptCache?.status({ projectId, shellIndex })) ?? null,
+  }),
   'app:reveal-log-file': async () => {
     shell.showItemInFolder(log.transports.file.getFile().path);
     return { ok: true } as const;

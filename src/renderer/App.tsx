@@ -1366,6 +1366,7 @@ function MainApp() {
                     aliveCount={aliveCount}
                     activeAgent={activeShellAgentLabel}
                     activeAgentState={activeShellAgentStateLabel}
+                    activeShellIndex={activeShellIndex}
                     onOpenPalette={() => openPalette('')}
                     keepAwake={keepAwake}
                     onOpenProjectSettings={selected ? () => openProjectSettings(selected) : null}
