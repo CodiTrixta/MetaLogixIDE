@@ -15,6 +15,7 @@ import type { FleetEntry, P2PSettings, P2PSettingsView } from './p2p-contract';
 import type { EngineStatus, GroupView, HeadlessEngine } from './group-chat';
 import type { StatAppFileResult, UploadProgressEvent, UploadRequest, UploadResult } from './remote-upload-contract';
 import type { MetaprojectEvents, MetaprojectIpc } from './metaproject-contract';
+import type { BranchOption, LossSummary, CreateResult, CreateWorktreeRequest, OpenResult, RemovePreview, RemoveResult, SizeResult, SizeTarget, WorktreeListResult } from './worktree-types';
 
 /**
  * Single-character git status codes we bubble up. The two-position
@@ -350,6 +351,22 @@ export interface IpcContract extends MetaprojectIpc {
   'git:commit':      { request: { projectId: number; message: string }; response: { ok: true } };
   'git:push':        { request: { projectId: number }; response: { ok: true; output: string } };
   'git:pull':        { request: { projectId: number }; response: { ok: true; output: string } };
+  // Worktrees section of the git panel (local projects only). Expected failures are result values.
+  'git:worktrees-list':           { request: { projectId: number }; response: WorktreeListResult };
+  'git:worktrees-branches':       { request: { projectId: number }; response: { branches: BranchOption[] } };
+  /** Counts one size off the main thread. `ticket` groups a panel's requests so they can be cancelled together. */
+  'git:worktrees-size':           { request: { projectId: number; target: SizeTarget; ticket: string }; response: SizeResult };
+  'git:worktrees-size-cancel':    { request: { ticket: string }; response: { cancelled: number } };
+  /** Searches the folder for nested repositories off the main thread; `ticket` lets `git:worktrees-size-cancel` stop it when the dialog closes. */
+  'git:worktrees-remove-preview': { request: { projectId: number; path: string; ticket: string }; response: RemovePreview | { kind: 'stale' } };
+  /**
+   * `acknowledgedLoss` is the loss the user confirmed in the dialog's second, explicit step, or null from
+   * the first step. Main removes only when the loss it finds at confirm time is no larger than this.
+   * `acknowledgedUnscanned` is true only from the step that warns the nested-repository search did not finish.
+   */
+  'git:worktrees-remove':         { request: { projectId: number; path: string; acknowledgedLoss: LossSummary | null; acknowledgedUnscanned: boolean }; response: RemoveResult };
+  'git:worktrees-open':           { request: { projectId: number; path: string }; response: OpenResult };
+  'git:worktrees-create':         { request: CreateWorktreeRequest; response: CreateResult };
 
   // dialogs
   'dialogs:pick-directory': { request: undefined; response: { path: string | null } };

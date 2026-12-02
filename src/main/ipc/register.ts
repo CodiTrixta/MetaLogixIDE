@@ -47,6 +47,7 @@ import { readDiffSides } from '@main/git/diff-sides';
 import { explainDiff } from '@main/diff-explain';
 import { dropHandlers } from '@main/drops/handlers';
 import { keepAwakeHandlers } from '@main/keep-awake/handlers';
+import { worktreeHandlers } from '@main/git/worktrees/handlers';
 import { UsageService, usageDepsFor } from '@main/usage/service';
 import { LaunchCoalescer, launchKey } from '@main/ipc/shells-launch-coalesce';
 import { ensureAgentStanza, buildOnboardingNudge, nudgeAgentShell } from '@main/chat/onboard';
@@ -1779,6 +1780,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
 
   ...dropHandlers,
   ...keepAwakeHandlers,
+  ...worktreeHandlers,
   'usage:get': async (s, req) => {
     s.usage ??= new UsageService(usageDepsFor(s.homeDir, process.env, usageDebugDir()));
     return s.usage.get(req?.force === true);
@@ -1809,6 +1811,8 @@ export const CHANNEL_EMITS: Partial<Record<IpcChannelName, IpcEventName[]>> = {
   'shells:stop-primary': ['alive-shells:changed'],
   'shells:pin':     ['alive-shells:changed'],
   'shells:set-nickname': ['alive-shells:changed'],
+  'git:worktrees-remove': ['projects:changed'],
+  'git:worktrees-open':   ['projects:changed'],
 };
 
 function eventPayload<E extends IpcEventName>(name: E): IpcEvents[E] {
