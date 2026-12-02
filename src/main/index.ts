@@ -31,6 +31,7 @@ import { installClaudeNotifications } from './notifications/install';
 import { installFleetNotices } from './notifications/fleet-notices';
 import { installAgentStatus } from './agent-status/install';
 import { createHookFanout, type HookSource } from './claude-hooks/hook-fanout';
+import { dockIconPath, windowIconOption } from './app-icon';
 import { installGroupChat, type InstalledGroupChat } from './group-chat/install';
 import { wireActivityLog } from './activity/wire';
 import { rescanRootsAtBoot } from './startup/boot-rescan';
@@ -263,6 +264,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     backgroundColor: '#00000000',
     ...platformChrome(process.platform, readFrostedGlass().vibrancyMaterial),
     ...(process.platform === 'darwin' ? { trafficLightPosition: MAIN_TRAFFIC_LIGHTS } : {}),
+    ...windowIconOption(process.platform, app.getAppPath()),
     webPreferences: baseWebPreferences(),
   });
   // The preload/renderer can ask for the shared session before loadURL resolves.
@@ -314,6 +316,7 @@ export async function createPopoutWindow(projectId: number, shellIndex: number):
     show: false,
     backgroundColor: '#00000000',
     ...platformChrome(process.platform, readFrostedGlass().vibrancyMaterial),
+    ...windowIconOption(process.platform, app.getAppPath()),
     webPreferences: baseWebPreferences(),
   });
   const query = rendererQuery({
@@ -796,6 +799,8 @@ function stopOnQuit(services: Services, donePoll: NodeJS.Timeout, agentStatus: R
  * Claude notifications, main window, done notifier, ports fan-out, quit teardown.
  */
 async function startApp(): Promise<void> {
+  // Dev runs on macOS show Electron's dock icon; packaged apps use build/icon.icns (METAI-14).
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(dockIconPath(app.getAppPath()));
   await adoptLoginShellPath();
   scanArgvForFiles(process.argv);
   registerWindowsAppId();
