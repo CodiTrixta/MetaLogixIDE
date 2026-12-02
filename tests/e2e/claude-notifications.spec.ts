@@ -108,7 +108,7 @@ test.describe('Claude Code system notifications', () => {
       await sendLine(h.win, projA, 0, '/hook-notify permission_prompt Claude needs your permission to run rm -rf');
       await expect.poll(() => notifications(h.app), { timeout: 2000 }).toHaveLength(1);
       let list = await notifications(h.app);
-      expect(list[0]!.title, 'AC9 title').toBe('proja — shell 0');
+      expect(list[0]!.title, 'AC9 title').toBe('proja — Claude needs permission');
       expect(list[0]!.body, 'AC9 body is Claude\'s message').toBe('Claude needs your permission to run rm -rf');
       expect(list[0]!.closed).toBe(false);
 
@@ -130,7 +130,7 @@ test.describe('Claude Code system notifications', () => {
       await sendLine(h.win, projA, 0, '/hook-stop');
       await expect.poll(() => notifications(h.app), { timeout: 2000 }).toHaveLength(3);
       list = await notifications(h.app);
-      expect(list[2]!.title).toBe('proja — shell 0');
+      expect(list[2]!.title).toMatch(/^proja — Claude finished · \d+s$/);
       expect(list[2]!.body).toBe('Claude finished and is waiting for you');
       expect(list[1]!.closed, 'AC14 the needs-input notification closed when finished replaced it').toBe(true);
 
@@ -152,7 +152,7 @@ test.describe('Claude Code system notifications', () => {
       await sendLine(h.win, projB, 0, '/hook-notify permission_prompt projb needs you');
       await expect.poll(() => notifications(h.app), { timeout: 2000 }).toHaveLength(4);
       list = await notifications(h.app);
-      expect(list[3]!.title).toBe('projb — shell 0');
+      expect(list[3]!.title).toBe('projb — Claude needs permission');
       expect(list[3]!.body).toBe('projb needs you');
 
       // AC11: clicking the projb notification switches to projb (already
@@ -255,7 +255,7 @@ test.describe('Claude Code system notifications', () => {
       await h.win.waitForTimeout(11000);
       const beforeGeneric = await notifications(h.app);
       expect(
-        beforeGeneric.some((n) => n.body.startsWith('Command finished')),
+        beforeGeneric.some((n) => n.title.includes('— Command finished')),
         'AC18 generic notifier never fires for a hook-confirmed shell',
       ).toBe(false);
 
@@ -273,7 +273,7 @@ test.describe('Claude Code system notifications', () => {
       await h.win.waitForTimeout(11000);
       const afterGeneric = await notifications(h.app);
       expect(
-        afterGeneric.some((n) => n.title === `proja — shell ${plainIdx}` && n.body.startsWith('Command finished')),
+        afterGeneric.some((n) => n.title.startsWith(`proja (tab ${plainIdx + 1}) — Command finished`)),
         'AC19 positive control: generic notifier still fires for a non-Claude shell',
       ).toBe(true);
       await h.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.restore(); });
@@ -552,7 +552,7 @@ test.describe('Claude Code system notifications', () => {
       await sendAndWaitForPromptHook(h.win, projA, relaunchedIdx, 'hello');
       await sendLine(h.win, projA, relaunchedIdx, '/hook-stop');
       await expect.poll(() => notifications(h.app), { timeout: 2000 }).toHaveLength(1);
-      expect((await notifications(h.app))[0]!.title).toBe(`proja — shell ${relaunchedIdx}`);
+      expect((await notifications(h.app))[0]!.title).toMatch(/^proja( \(tab \d+\))? — Claude finished/);
 
       // CLI-profile launch of Claude (a fresh shell slot via shells:launch-cli
       // with the shim argv) also gets decorated and notifies.
@@ -566,7 +566,7 @@ test.describe('Claude Code system notifications', () => {
       await sendAndWaitForPromptHook(h.win, projA, cliIdx, 'hello');
       await sendLine(h.win, projA, cliIdx, '/hook-stop');
       await expect.poll(() => notifications(h.app), { timeout: 2000 }).toHaveLength(2);
-      expect((await notifications(h.app))[1]!.title).toBe(`proja — shell ${cliIdx}`);
+      expect((await notifications(h.app))[1]!.title).toMatch(/^proja( \(tab \d+\))? — Claude finished/);
     } finally {
       await closeApp(h.app);
       h.cleanup();
@@ -698,7 +698,7 @@ test.describe('Claude Code system notifications', () => {
       await sendLine(win, projA, 0, '/work 9');
       await waitForShell(win, projA, 0, 'work done (9s)');
       await expect.poll(
-        async () => (await notifications(app)).some((n) => n.body.startsWith('Command finished')),
+        async () => (await notifications(app)).some((n) => n.title.includes('— Command finished')),
         { timeout: 5000, message: 'AC22 generic notifier covers a shell whose hooks never connected' },
       ).toBe(true);
 

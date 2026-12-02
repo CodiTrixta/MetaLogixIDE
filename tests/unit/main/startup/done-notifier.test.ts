@@ -60,13 +60,13 @@ describe('planDoneNotice', () => {
 
   it('notifies a finished shell when the main window is not focused', () => {
     expect(planDoneNotice(inMain, { mainFocused: false, isPopped: () => false, projectName })).toEqual(
-      { projectId: 1, shellIndex: 0, popped: false, title: 'alpha — shell 0', body: 'Command finished in 12s' },
+      { projectId: 1, shellIndex: 0, popped: false, title: 'alpha — Command finished · 12s', body: 'Ready for your next command' },
     );
   });
 
   it('names an unknown project by its id', () => {
     expect(planDoneNotice(unnamed, { mainFocused: false, isPopped: () => false, projectName })).toEqual(
-      { projectId: 2, shellIndex: 3, popped: false, title: '#2 — shell 3', body: 'Command finished in 1m 30s' },
+      { projectId: 2, shellIndex: 3, popped: false, title: '#2 — Command finished · 1m 30s', body: 'Ready for your next command' },
     );
   });
 
@@ -77,7 +77,7 @@ describe('planDoneNotice', () => {
   it('still notifies a popped-out shell while the main window is focused', () => {
     const isPopped = (key: string): boolean => key === '2:3';
     expect(planDoneNotice(unnamed, { mainFocused: true, isPopped, projectName })).toEqual(
-      { projectId: 2, shellIndex: 3, popped: true, title: '#2 — shell 3', body: 'Command finished in 1m 30s' },
+      { projectId: 2, shellIndex: 3, popped: true, title: '#2 — Command finished · 1m 30s', body: 'Ready for your next command' },
     );
   });
 
@@ -162,6 +162,8 @@ describe('startDoneNotifier', () => {
       popout: (key) => popouts.get(key) as unknown as BrowserWindow | undefined,
       isPopped: (key) => popouts.has(key),
       projectName: (id) => (id === 1 ? 'alpha' : undefined),
+      // Three open tabs; shell N sits at tab N + 1.
+      shellTab: (_projectId, shellIndex) => ({ position: shellIndex + 1, count: 3, label: 'Terminal' }),
       notificationClass: FakeNotification as unknown as typeof Notification,
       broadcast,
     };
@@ -198,7 +200,7 @@ describe('startDoneNotifier', () => {
     vi.advanceTimersByTime(500);
     expect(FakeNotification.instances).toHaveLength(1);
     const n = FakeNotification.instances[0]!;
-    expect(n.options).toEqual({ title: 'alpha — shell 2', body: 'Command finished in 5s', silent: false });
+    expect(n.options).toEqual({ title: 'alpha (tab 3) — Command finished · 5s', body: 'Terminal is ready for your next command', silent: false });
     expect(n.show).toHaveBeenCalledTimes(1);
   });
 
@@ -302,7 +304,7 @@ describe('startDoneNotifier', () => {
     });
     timer = startDoneNotifier({ ...deps, projectName });
     expect(() => vi.advanceTimersByTime(500)).toThrow(failure);
-    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha — shell 0']);
+    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha (tab 1) — Command finished · 1s']);
     expect(FakeNotification.instances[0]!.show).toHaveBeenCalledTimes(1);
     expect(projectName).toHaveBeenCalledTimes(2);
   });
@@ -320,7 +322,7 @@ describe('startDoneNotifier', () => {
     });
     timer = startDoneNotifier({ ...deps, isPopped });
     expect(() => vi.advanceTimersByTime(500)).toThrow(failure);
-    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha — shell 0']);
+    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha (tab 1) — Command finished · 1s']);
     expect(FakeNotification.instances[0]!.show).toHaveBeenCalledTimes(1);
   });
 
@@ -340,6 +342,6 @@ describe('startDoneNotifier', () => {
     timer = startDoneNotifier({ ...deps, notificationClass: Flaky as unknown as typeof Notification });
     vi.advanceTimersByTime(500);
     expect(warn).toHaveBeenCalledWith('[metaide] notification failed', expect.any(Error));
-    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha — shell 1']);
+    expect(FakeNotification.instances.map((n) => n.options.title)).toEqual(['alpha (tab 2) — Command finished · 1s']);
   });
 });

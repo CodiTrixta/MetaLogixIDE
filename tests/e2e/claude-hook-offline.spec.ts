@@ -22,7 +22,8 @@ test('Claude command hooks deliver notifications and Activity, then go quiet aft
       try { return readFileSync(logPath, 'utf8'); } catch { return ''; }
     }).toContain('forwarder-smoke.txt');
     await sendLine(win, id, 0, '/hook-notify permission_prompt Forwarder smoke');
-    await expect.poll(async () => (await notifications(app)).map((n) => n.body)).toContain('Forwarder smoke');
+    // The permission notice names the tool Claude was about to use (the Edit just logged above).
+    await expect.poll(async () => (await notifications(app)).map((n) => n.body)).toContain('Wants to edit: forwarder-smoke.txt');
     await sendAndWaitForPromptHook(win, id, 0, 'finish a turn');
     await sendLine(win, id, 0, '/hook-stop');
     await expect.poll(async () => (await notifications(app)).map((n) => n.body)).toContain('Claude finished and is waiting for you');
