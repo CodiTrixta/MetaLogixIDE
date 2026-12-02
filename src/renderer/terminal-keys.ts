@@ -64,8 +64,17 @@ function routeMac(e: ShortcutKeyLike): TerminalKeyRoute {
   return isPrimaryMod(e, 'mac') && chordKey(e) === 'f' ? 'app' : 'default';
 }
 
+/** True for plain Shift+Enter (no Ctrl/Alt/Meta) — the "insert newline"
+ * chord users expect in multi-line TUI prompts like Claude Code (METAI-12).
+ * xterm encodes it as bare `\r`, same as Enter, so Claude Code can't tell the
+ * two apart; we intercept and write ESC+CR (`\x1b\r`) to the PTY instead. */
+function isShiftEnter(e: ShortcutKeyLike): boolean {
+  return e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
+
 /** Who handles a key pressed while a terminal is focused on `platform`. */
 export const routeTerminalKey: RouteTerminalKeyFn = (e, platform) => {
+  if (isShiftEnter(e)) return 'newline';
   if (platform === 'mac') return routeMac(e);
   if (platform === 'win') return routeByTable(e, 'win', WIN_ROUTES);
   return routeByTable(e, 'linux', LINUX_ROUTES);
@@ -102,6 +111,11 @@ const CLIPBOARD_ACTIONS = { copy: copySelection, paste: pasteClipboard } as cons
 export const createTerminalKeyHandler: CreateTerminalKeyHandlerFn = (deps) => (e) => {
   const raw = routeTerminalKey(e, deps.platform);
   const route = raw === 'copy-or-shell' ? (deps.hasSelection() ? 'copy' : 'shell') : raw;
+  if (route === 'newline') {
+    e.preventDefault();
+    if ((e.type ?? 'keydown') === 'keydown') deps.writeToPty('\x1b\r');
+    return false;
+  }
   if (route !== 'copy' && route !== 'paste') return route !== 'app';
   e.preventDefault();
   if ((e.type ?? 'keydown') === 'keydown') CLIPBOARD_ACTIONS[route](deps);

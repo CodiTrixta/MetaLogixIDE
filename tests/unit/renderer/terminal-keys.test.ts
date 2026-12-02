@@ -124,6 +124,10 @@ interface Harness {
   readonly onClipboardError: ReturnType<typeof vi.fn>;
 }
 
+interface Harness2 extends Harness {
+  readonly writeToPty: ReturnType<typeof vi.fn>;
+}
+
 function harness(
   opts: {
     platform?: ShortcutPlatform;
@@ -132,7 +136,7 @@ function harness(
     clipboard?: string;
     readError?: Error;
   } = {},
-): Harness {
+): Harness2 {
   const selection = opts.selection ?? '';
   const writeClipboard = vi.fn(() =>
     opts.writeError ? Promise.reject(opts.writeError) : Promise.resolve(),
@@ -142,6 +146,7 @@ function harness(
   );
   const paste = vi.fn();
   const onClipboardError = vi.fn();
+  const writeToPty = vi.fn();
   const deps: TerminalKeyHandlerDeps = {
     platform: opts.platform ?? 'linux',
     hasSelection: () => selection.length > 0,
@@ -150,8 +155,9 @@ function harness(
     readClipboard,
     paste,
     onClipboardError,
+    writeToPty,
   };
-  return { deps, writeClipboard, readClipboard, paste, onClipboardError };
+  return { deps, writeClipboard, readClipboard, paste, onClipboardError, writeToPty };
 }
 
 const event = (
@@ -320,6 +326,59 @@ describe.each([
     expect(terminalTabAction(key('F', { ...mod, shiftKey: true }), platform)).toBeNull();
     expect(terminalTabAction(key('f', { ...mod, altKey: true }), platform)).toBeNull();
     expect(terminalTabAction(key('k', mod), platform)).toBeNull();
+  });
+});
+
+describe('routeTerminalKey Shift+Enter (METAI-12)', () => {
+  const shiftEnter = key('Enter', { shiftKey: true });
+
+  it.each(['linux', 'win', 'mac'] as const)(
+    'routes plain Shift+Enter to newline on %s so Claude Code gets a real newline',
+    (platform) => {
+      expect(routeTerminalKey(shiftEnter, platform)).toBe('newline');
+    },
+  );
+
+  it.each(['linux', 'win', 'mac'] as const)(
+    'leaves plain Enter to default on %s so Enter still submits',
+    (platform) => {
+      expect(routeTerminalKey(key('Enter'), platform)).toBe('default');
+    },
+  );
+
+  it.each(['linux', 'win', 'mac'] as const)(
+    'ignores Shift+Enter with another modifier on %s (Ctrl/Alt/Meta)',
+    (platform) => {
+      expect(routeTerminalKey(key('Enter', { shiftKey: true, ctrlKey: true }), platform)).not.toBe('newline');
+      expect(routeTerminalKey(key('Enter', { shiftKey: true, altKey: true }), platform)).not.toBe('newline');
+      expect(routeTerminalKey(key('Enter', { shiftKey: true, metaKey: true }), platform)).not.toBe('newline');
+    },
+  );
+});
+
+describe('createTerminalKeyHandler Shift+Enter (METAI-12)', () => {
+  it('on keydown writes ESC+CR to the PTY once, prevents default, and returns false', () => {
+    const h = harness();
+    const e = event(key('Enter', { shiftKey: true }));
+    expect(createTerminalKeyHandler(h.deps)(e)).toBe(false);
+    expect(e.preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.writeToPty).toHaveBeenCalledTimes(1);
+    expect(h.writeToPty).toHaveBeenCalledWith('\x1b\r');
+  });
+
+  it('does not write to the PTY on keyup for Shift+Enter', () => {
+    const h = harness();
+    const e = event(key('Enter', { shiftKey: true }), 'keyup');
+    expect(createTerminalKeyHandler(h.deps)(e)).toBe(false);
+    expect(h.writeToPty).not.toHaveBeenCalled();
+  });
+
+  it('plain Enter is left to xterm and never calls writeToPty', () => {
+    const h = harness();
+    const e = event(key('Enter'));
+    expect(createTerminalKeyHandler(h.deps)(e)).toBe(true);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+    expect(h.writeToPty).not.toHaveBeenCalled();
   });
 });
 

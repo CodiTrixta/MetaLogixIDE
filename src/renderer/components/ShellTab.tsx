@@ -328,6 +328,9 @@ export function ShellTab({
     const search = new SearchAddon();
     term.loadAddon(search);
     searchRef.current = search;
+    // Late-bound so Shift+Enter (and any other PTY-direct writes) resolve
+    // against whichever view source is live at the time of the keystroke.
+    let ptyViewSource: ReturnType<typeof openTerminalViewSource> | null = null;
     const keys = createTerminalKeyHandler({
       platform: platformRef.current,
       hasSelection: () => activeSurfaceRef.current?.hasSelection() ?? false,
@@ -338,6 +341,7 @@ export function ShellTab({
       onClipboardError: (op, err) => {
         toast(SHORTCUT_COPY.clipboardErrorTitle(op), { kind: 'error', detail: String(err).replace(/^Error:\s*/, '') });
       },
+      writeToPty: (data) => { ptyViewSource?.send(data); },
     });
     term.attachCustomKeyEventHandler(keys);
 
@@ -459,6 +463,7 @@ export function ShellTab({
       data: (data) => streamHandlersRef.current.data(data),
       exit: (code) => streamHandlersRef.current.exit(code),
     });
+    ptyViewSource = viewSource;
     function enableXtermClipboard() {
       if (!opening.signal.aborted) oscDisposable = registerClipboardOsc(term, clipboard);
     }
@@ -773,6 +778,7 @@ export function ShellTab({
       oscDisposable?.dispose();
       focusReg.unregister();
       viewSource.close();
+      ptyViewSource = null;
       term.dispose();
       if (termRef.current === term) termRef.current = null;
       activeSurfaceRef.current = null;
