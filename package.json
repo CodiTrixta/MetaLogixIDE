@@ -47,6 +47,8 @@
     "files": [
       "out/**/*",
       "resources/ghostty/**/*",
+      "resources/icon.png",
+      "resources/icon.ico",
       "resources/claude-hooks/**/*",
       "migrations/**/*",
       "package.json",
