@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { RpcMethods, SHELL_TAB_RPC_ERRORS, type Params, type Result, type RpcMethodName } from '../../shared/p2p-contract';
 import type { Services } from '../services';
 import type { Project } from '../../shared/types';
+import { AGENT_CHAT_OFF_REASON } from '../../shared/agent-chat';
 import { emitAliveShellsChanged, emitProjectsChanged, handlers, mergedCliProfiles } from '../ipc/register';
 import { setProjectDefaultAgent } from '../domain/project-default-agent';
 import { RpcError, type HandlerContext, type RpcPeer } from './rpc';
@@ -448,6 +449,7 @@ export function wireHub(peer: RpcPeer, opts: HubOptions): HubHandle {
   });
 
   on('chat.append', async ({ projectId, entry }) => {
+    if (!s.agentChat.isEnabled(projectId)) throw new RpcError('forbidden', AGENT_CHAT_OFF_REASON);
     if (!s.chat) throw new RpcError('unavailable', 'chat service not ready');
     // Ingest path: a relayed entry keeps its origin device, id, and ts.
     // The author path (service.append) is only for NEW local posts.
@@ -456,6 +458,7 @@ export function wireHub(peer: RpcPeer, opts: HubOptions): HubHandle {
   });
 
   on('chat.sync_since', async ({ projectId, since_ts }) => {
+    if (!s.agentChat.isEnabled(projectId)) return { entries: [] };
     if (!s.chat) throw new RpcError('unavailable', 'chat service not ready');
     const { entries } = await s.chat.listSince(projectId, since_ts);
     // zod's `.passthrough()` shape has a string index signature, which

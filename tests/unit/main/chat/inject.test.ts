@@ -275,3 +275,77 @@ describe('wireChatInjector', () => {
     expect(pty.write).not.toHaveBeenCalled();
   });
 });
+
+describe('wireChatInjector agent chat gate (AC15)', () => {
+  type Sub = (p: { projectId: number; entry: ChatEntry }) => void;
+
+  function rig(isEnabled: (projectId: number) => boolean) {
+    const pty = { write: vi.fn() };
+    const log: Record<string, ChatEntry> = {};
+    const onCapHeld = vi.fn();
+    const onDelivered = vi.fn();
+    const subs: Sub[] = [];
+    const cap = createReplyCap(() => 0);
+    wireChatInjector({
+      pty,
+      roster: () => [row({ shell: 2, agent: 'codex' })],
+      cap,
+      selfDevice: 'laptop',
+      onCapHeld,
+      onDelivered,
+      lookupEntry: (_pid, id) => log[id] ?? null,
+      isEnabled,
+      hooks: { onChatChanged: (cb) => { subs.push(cb); } },
+    });
+    const post = (projectId: number, entry: ChatEntry) => {
+      log[entry.id] = entry;
+      subs[0]!({ projectId, entry });
+    };
+    return { pty, post, onCapHeld, onDelivered };
+  }
+
+  const agentReply = (i: number) =>
+    base({ id: `a${i}`, reply_in: 'root', from: { device: 'laptop', shell: 10 + i, agent: 'claude' }, body: `agent-${i}` });
+  const humanPost = (id: string, body: string) =>
+    base({ id, reply_in: 'root', from: { device: 'laptop', shell: -1, agent: 'human' }, body });
+  const bodies = (pty: { write: ReturnType<typeof vi.fn> }) =>
+    pty.write.mock.calls.map((c) => c[2] as string).filter((d) => d !== '\r');
+
+  it('a chat entry for a disabled project writes nothing to any PTY and reports no delivery', () => {
+    const isEnabled = vi.fn(() => false);
+    const r = rig(isEnabled);
+    r.post(42, base({ to: [{ agent: 'codex' }] }));
+    r.post(42, base({ id: 'e2', to: [{ agent: 'all' }] }));
+    expect(isEnabled).toHaveBeenCalledWith(42);
+    expect(r.pty.write).not.toHaveBeenCalled();
+    expect(r.onDelivered).not.toHaveBeenCalled();
+    expect(r.onCapHeld).not.toHaveBeenCalled();
+  });
+
+  it('an enabled project delivers as before while another project is disabled', () => {
+    const r = rig((id) => id !== 7);
+    r.post(42, base({ to: [{ agent: 'codex' }] }));
+    expect(r.pty.write).toHaveBeenCalledWith(42, 2, expect.stringContaining('hi there'));
+    expect(r.onDelivered).toHaveBeenCalledWith(42, expect.objectContaining({ id: 'e1' }), 1);
+  });
+
+  it('messages held by the cap stay held while disabled and are delivered by a human post after re-enable', () => {
+    let enabled = true;
+    const r = rig(() => enabled);
+    for (let i = 0; i <= 5; i++) r.post(1, agentReply(i));
+    expect(r.onCapHeld).toHaveBeenCalledWith(1, expect.objectContaining({ id: 'a5' }));
+    expect(bodies(r.pty).some((b) => b.includes('agent-5'))).toBe(false);
+    r.pty.write.mockClear();
+
+    enabled = false;
+    r.post(1, humanPost('h1', 'while-off'));
+    expect(r.pty.write).not.toHaveBeenCalled();
+
+    enabled = true;
+    r.post(1, humanPost('h2', 'back-on'));
+    const delivered = bodies(r.pty);
+    expect(delivered).toHaveLength(2);
+    expect(delivered[0]).toContain('agent-5');
+    expect(delivered[1]).toContain('back-on');
+  });
+});

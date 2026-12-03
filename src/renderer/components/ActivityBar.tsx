@@ -20,6 +20,8 @@ interface Props {
    *  as pressed independently of `active`, because the dock is a sibling
    *  column, not a left-sheet replacement. */
   agentsOpen?: boolean;
+  /** Removes the Agents button while agent chat is off for the selected project. */
+  agentsHidden?: boolean;
   /** Dirty-file count from the git panel; shows a subtle pip on the icon. */
   gitDirty?: number;
   /** Discovered task count for the tiny "N" pip on the Tasks icon. */
@@ -31,7 +33,7 @@ interface Props {
 }
 
 /** The far-left icon rail: sidebar toggle, project tools, and fleet access. */
-export function ActivityBar({ active, onSelect, onToggleSidebar, sidebarOpen, chatUnread, agentsUnread, agentsOpen, gitDirty, taskCount, fleetOnline, footer }: Props) {
+export function ActivityBar({ active, onSelect, onToggleSidebar, sidebarOpen, chatUnread, agentsUnread, agentsOpen, agentsHidden, gitDirty, taskCount, fleetOnline, footer }: Props) {
   const agentsPressed = agentsOpen ?? active === 'agents';
   const platform = useShortcutPlatform();
   return (
@@ -86,7 +88,7 @@ export function ActivityBar({ active, onSelect, onToggleSidebar, sidebarOpen, ch
       >
         <TasksIcon />
       </ABButton>
-      <ABButton
+      {!agentsHidden && <ABButton
         label={agentsUnread ? `${SHORTCUT_COPY.agentsDockLabel(platform)} — ${agentsUnread} unread` : SHORTCUT_COPY.agentsDockLabel(platform)}
         active={agentsPressed}
         onClick={() => onSelect('agents')}
@@ -94,7 +96,7 @@ export function ActivityBar({ active, onSelect, onToggleSidebar, sidebarOpen, ch
         badge={agentsPressed ? 0 : agentsUnread}
       >
         <AgentsIcon />
-      </ABButton>
+      </ABButton>}
       <ABButton
         label={fleetOnline ? `Fleet — ${fleetOnline} paired machines online` : 'Fleet'}
         active={active === 'fleet'}

@@ -7,7 +7,8 @@
  * (the token stops at the HTTP gate) and fills a missing `Mcp-Method` / `Mcp-Name` header from the body for
  * modern requests, never overwriting one the client sent. Responses are streamed, not buffered, so a
  * long-lived `subscriptions/listen` stream gets its headers and acknowledgement at once and ends when the client
- * hangs up. The tool list never changes, so `tools.listChanged` is not advertised.
+ * hangs up. The tool list never changes, so `tools.listChanged` is not advertised. A call from a project whose
+ * agent chat is off (`isChatEnabled`, read per call) is refused before its tool runs.
  */
 import type { IncomingHttpHeaders } from 'node:http';
 import log from 'electron-log/main';
@@ -18,6 +19,7 @@ import {
   type CallToolResult,
   type McpRequestContext,
 } from '@modelcontextprotocol/server';
+import { AGENT_CHAT_OFF_REASON } from '@shared/agent-chat';
 import { AGENT_HARNESSES } from '@shared/agent-harness';
 import { SERVER_NAME } from './contract';
 import type { BusRequestContext, BusTool } from './tools';
@@ -56,6 +58,8 @@ export interface BusMcpHandlerOptions {
   version: string;
   /** Upper bound on a body the SDK reads; the HTTP gate enforces the same bound first. */
   maxBodyBytes: number;
+  /** Agent chat policy, read on every tool call; false refuses the call before the tool runs. Default: always on. */
+  isChatEnabled?: (projectId: number) => boolean;
 }
 
 const CONTEXT_KEY = 'metaideBus';
@@ -83,8 +87,10 @@ async function runTool(
   tool: BusTool,
   ctx: BusRequestContext | null,
   args: unknown,
+  isChatEnabled: (projectId: number) => boolean,
 ): Promise<CallToolResult> {
   if (!ctx) return textResult('refused: no metaIDE identity', true);
+  if (!isChatEnabled(ctx.projectId)) return textResult(`refused: ${AGENT_CHAT_OFF_REASON}`, true);
   log.info('[agent-bus] tool call', { tool: tool.name, ...ctx });
   try {
     const result = await tool.run(ctx, args);
@@ -97,6 +103,7 @@ async function runTool(
 
 function buildServer(opts: BusMcpHandlerOptions, request: McpRequestContext): McpServer {
   const ctx = contextOf(request.authInfo);
+  const isChatEnabled = opts.isChatEnabled ?? (() => true);
   const server = new McpServer(
     { name: SERVER_NAME, version: opts.version },
     { instructions: opts.instructions, capabilities: { tools: { listChanged: false } } },
@@ -105,7 +112,7 @@ function buildServer(opts: BusMcpHandlerOptions, request: McpRequestContext): Mc
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: tool.inputSchema },
-      (args: unknown) => runTool(tool, ctx, args),
+      (args: unknown) => runTool(tool, ctx, args, isChatEnabled),
     );
   }
   return server;

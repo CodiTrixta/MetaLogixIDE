@@ -58,9 +58,9 @@ function recorder() {
   return r;
 }
 
-function tool(run: Tool['run']): Tool {
+function tool(run: Tool['run'], name: Tool['name'] = 'set_status'): Tool {
   return {
-    name: 'set_status',
+    name,
     description: 'd',
     inputSchema: z.strictObject({ text: z.string() }),
     run,
@@ -71,13 +71,14 @@ async function call(
   handler: ReturnType<typeof createBusMcpHandler>,
   ctx: Ctx,
   extraHeaders: Record<string, string> = {},
+  name: string = 'set_status',
 ) {
   const body = Buffer.from(
     JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'set_status', arguments: { text: 'hi' }, _meta: META },
+      params: { name, arguments: { text: 'hi' }, _meta: META },
     }),
   );
   const res = recorder();
@@ -358,5 +359,54 @@ describe('pipeBody (streamed, not buffered)', () => {
     await pipeBody(new Response(null, { status: 202 }), res, new AbortController().signal);
     expect(res.ended).toBe(true);
     expect(res.chunks).toEqual([]);
+  });
+});
+
+describe('agent chat gate (AC21, AC22, AC24)', () => {
+  const NAMES = ['send_chat', 'set_status', 'report_issue', 'read_chat'] as const;
+
+  function gated(isChatEnabled: (projectId: number) => boolean) {
+    const runs = NAMES.map(() => vi.fn(async () => ({ text: 'done' })));
+    const handler = createBusMcpHandler({
+      tools: NAMES.map((name, i) => tool(runs[i]!, name)),
+      instructions: 'i',
+      version: '1',
+      maxBodyBytes: 65536,
+      isChatEnabled,
+    });
+    return { handler, runs };
+  }
+
+  it.each(NAMES.map((name, i) => [name, i] as const))(
+    '%s from a disabled project is refused with the exact text and never runs',
+    async (name, i) => {
+      const isChatEnabled = vi.fn(() => false);
+      const { handler, runs } = gated(isChatEnabled);
+      const { result } = await call(handler, CTX, {}, name);
+      expect(result.isError).toBe(true);
+      expect(result.content).toStrictEqual([{ type: 'text', text: 'refused: agent chat is off for this project' }]);
+      expect(isChatEnabled).toHaveBeenCalledWith(CTX.projectId);
+      expect(runs[i]).not.toHaveBeenCalled();
+    },
+  );
+
+  it('the same shell succeeds once the project is turned back on (AC22)', async () => {
+    let enabled = false;
+    const { handler, runs } = gated(() => enabled);
+    expect((await call(handler, CTX, {}, 'send_chat')).result.isError).toBe(true);
+    enabled = true;
+    const { result } = await call(handler, CTX, {}, 'send_chat');
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toBe('done');
+    expect(runs[0]).toHaveBeenCalledTimes(1);
+    expect(runs[0]).toHaveBeenCalledWith(CTX, { text: 'hi' });
+  });
+
+  it("another project's shell is unaffected (AC24)", async () => {
+    const { handler, runs } = gated((id) => id !== CTX.projectId);
+    const other: Ctx = { ...CTX, projectId: CTX.projectId + 1 };
+    const { result } = await call(handler, other, {}, 'read_chat');
+    expect(result.content[0]!.text).toBe('done');
+    expect(runs[3]).toHaveBeenCalledWith(other, { text: 'hi' });
   });
 });

@@ -104,6 +104,7 @@ export function installGroupChat(o: {
     claudeSessionOf,
     liveClaudeShells,
     onChange: (projectId) => o.broadcast('groups:changed', { projectId }),
+    isEnabled: (id) => services.agentChat.isEnabled(id),
     engines: () => detectEngines({ ollamaBase: OLLAMA_BASE, codex: codexCmd, gemini: geminiCmd, fetch, version }),
     claudeTurn: (rec, cwd) => headlessTurn({ run: (item, signal) => runClaude(rec, cwd, item, signal) }, {}),
     headlessTurn: (rec, cwd) => headlessTurn(

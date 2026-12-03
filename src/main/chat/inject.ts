@@ -8,7 +8,8 @@
  * The cap gate runs before delivery. A `cap` verdict fires
  * `onCapHeld` so the UI can badge the thread; a `rate` verdict is
  * dropped with a debug log (the sending agent is already over budget
- * and shouldn't be funnelled through a queue).
+ * and shouldn't be funnelled through a queue). Entries of a project whose
+ * agent chat is off (`isEnabled`) are ignored before the cap gate.
  */
 import type { ChatEntry } from '@shared/chat';
 import type { RosterRow } from './roster';
@@ -51,6 +52,11 @@ export interface WireChatInjectorDeps {
    *  without any renderer round-trip. Called for each queued id a human
    *  post drains; a null return means the log doesn't have it any more. */
   lookupEntry?: (projectId: number, id: string) => ChatEntry | null;
+  /** Agent chat policy, read per entry. A disabled project's entries are
+   *  ignored before the cap sees them, so nothing is typed into its shells
+   *  and messages the cap holds stay held until it is enabled again.
+   *  Default: always on. */
+  isEnabled?: (projectId: number) => boolean;
   hooks: {
     onChatChanged(cb: (payload: ChatChangedPayload) => void): void;
   };
@@ -184,6 +190,7 @@ export function wireChatInjector(deps: WireChatInjectorDeps): void {
     // via `onCapHeld` until the stack blows, or trigger another
     // undelivered broadcast and loop the same way.
     if (entry.meta?.cap_held || entry.meta?.undelivered || entry.meta?.rate_dropped) return;
+    if (deps.isEnabled && !deps.isEnabled(projectId)) return;
     const { verdict, released } = deps.cap.admitWithRelease(entry);
     // A human post releases every message queued behind the cap. Replay
     // them through the normal delivery path in insertion order — the

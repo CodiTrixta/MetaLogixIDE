@@ -160,6 +160,28 @@ describe('generateStoryChunk', () => {
     expect(html).toContain('please add dark mode');
   });
 
+  it('still narrates chat history written before agent chat was turned off for the project (AC31)', () => {
+    seedActivity(tmp, []);
+    seedChat(tmp, [
+      {
+        id: 'c1', ts: '2026-11-24T14:04:00.000Z',
+        from: { device: 'dev', shell: 0, agent: 'human' },
+        to: [{ agent: 'claude' }],
+        body: 'written while chat was on',
+      },
+      {
+        id: 'c2', ts: '2026-11-24T14:06:00.000Z',
+        from: { device: 'dev', shell: 1, agent: 'claude' },
+        to: [{ agent: 'human' }],
+        body: 'agent reply from before',
+      },
+    ]);
+    const { absPath } = generateStoryChunk({ projectPath: tmp, projectName: 'proj', now: fixedNow });
+    const html = readFileSync(absPath, 'utf8');
+    expect(html).toContain('written while chat was on');
+    expect(html).toContain('Agents posted 1 reply in the chat bus.');
+  });
+
   it('colour-codes chat rows with the "chat" kind in the timeline', () => {
     seedActivity(tmp, []);
     seedChat(tmp, [

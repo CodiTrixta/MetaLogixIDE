@@ -24,7 +24,7 @@ class FakePty extends EventEmitter {
   async liveStatus() { return { rows: this.rows, title: 'Claude Code' }; }
 }
 
-function setup() {
+function setup(enabled: (projectId: number) => boolean = () => true) {
   const home = mkdtempSync(join(tmpdir(), 'gc-home-'));
   const db = openDb(join(home, 'db'));
   runMigrations(db, migrationsDir);
@@ -39,6 +39,7 @@ function setup() {
   const services = {
     db, projects, ptyManager: pty, homeDir: home,
     agentStatus: { list: () => states },
+    agentChat: { isEnabled: (id: number) => enabled(id) },
     metaproject: { currentUserName: () => 'Martin' },
     settings: { get: (k: string) => (k === 'claude_permission_mode' ? 'auto' : null) },
   } as unknown as Services;
@@ -133,5 +134,17 @@ describe('installGroupChat', () => {
     s.svc.say(g.id, 'hello');
     await until(() => replies(s).length === 1);
     expect(replies(s)[0]!.text).toContain('\nMartin: hello\n');
+  });
+
+  it('refuses create and say when the policy says agent chat is off, and follows it live', () => {
+    let on = true;
+    const s = setup(() => on);
+    cleanup.push(() => s.installed.stop());
+    const g = s.svc.create(s.project.id, {});
+    on = false;
+    expect(() => s.svc.create(s.project.id, {})).toThrow('agent chat is off for this project');
+    expect(() => s.svc.say(g.id, 'hi')).toThrow('agent chat is off for this project');
+    on = true;
+    expect(() => s.svc.create(s.project.id, {})).not.toThrow();
   });
 });

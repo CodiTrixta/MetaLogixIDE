@@ -17,6 +17,8 @@ import { startFeedbackWatcher } from './feedback/outbox-watcher';
 import { createRateLimiter } from './feedback/rate-limit';
 import { installAgentBus } from './agent-bus/install';
 import { installLegacyBlockOffer } from './agent-bus/legacy-offer';
+import { createAgentChatReconciler, type AgentChatReconciler } from './agent-chat/reconciler';
+import { AGENT_CHAT_SETTING } from '@shared/agent-chat';
 import { isWorkerWindowId } from './p2p/worker/windowWorker';
 import { buildServices, type Services } from './services';
 import { createCredentialStore } from './credential-store';
@@ -376,7 +378,17 @@ export function tileAllOurWindows(): number {
   return sorted.length;
 }
 
+/** Set once the outbox watchers exist; `broadcast` asks it to re-apply agent chat state on relevant events. */
+let agentChatReconciler: AgentChatReconciler | null = null;
+
+/** True for the events after which the set of projects with agent chat on may have changed. */
+function changesAgentChat(channel: string, payload: unknown): boolean {
+  if (channel === 'projects:changed') return true;
+  return channel === 'settings:changed' && (payload as { key?: unknown } | null)?.key === AGENT_CHAT_SETTING;
+}
+
 function broadcast(channel: string, payload: unknown): void {
+  if (agentChatReconciler && changesAgentChat(channel, payload)) agentChatReconciler.reconcile();
   // chat:changed is also fed to the injector so one post travels one
   // path — renderer tail + PTY stdin injection fan out together.
   if (channel === 'chat:changed') {
@@ -665,6 +677,7 @@ function installNotifications(services: Services, hooks: HookSource): void {
       if (!project) return null;
       return readRecentChat(project.path, 500).find((e) => e.id === id) ?? null;
     },
+    isEnabled: (projectId) => services.agentChat.isEnabled(projectId),
     hooks: {
       onChatChanged: (cb) => {
         // Reuse the broadcast fanout: whenever `chat:changed` goes out
@@ -677,12 +690,13 @@ function installNotifications(services: Services, hooks: HookSource): void {
 
   // Agent → chat-bus outbox: watches each project's
   // `.metaide/chat-outbox.jsonl`, routes appended lines through
-  // chat.append(). Started once; new projects are added as they open
-  // (see `projects:changed` subscriber below).
+  // chat.append(). The three outbox watchers start empty; the agent chat
+  // reconciler (`installAgentChatReconciler`) adds the projects whose agent
+  // chat is on and follows later setting and project changes.
   if (services.chat) {
     services.chatOutbox = startOutboxWatcher({
       chat: services.chat,
-      projects: services.projects.list(),
+      projects: [],
     });
   }
 
@@ -692,7 +706,7 @@ function installNotifications(services: Services, hooks: HookSource): void {
   // Independent of the chat injector: intent isn't addressed to anyone;
   // it's ambient state, so a change fans out and that's it.
   services.intent = startIntentWatcher({
-    projects: services.projects.list(),
+    projects: [],
     onChanged: ({ projectId, update }) => {
       broadcast('intent:changed', { projectId, update });
     },
@@ -707,12 +721,23 @@ function installNotifications(services: Services, hooks: HookSource): void {
   services.feedbackLimiter = createRateLimiter();
   services.feedback = startFeedbackWatcher({
     limiter: services.feedbackLimiter,
-    projects: services.projects.list(),
+    projects: [],
     runtime: () => ({ appVersion: app.getVersion(), metaprojectOrigin: null }),
     onSubmitted: ({ projectId, submitted }) => {
       log.info('[feedback] agent report ready', { projectId, title: submitted.ticket.name });
     },
   });
+}
+
+/** Points the three outbox watchers at the projects with agent chat on, now and on every later change. */
+function installAgentChatReconciler(services: Services): void {
+  agentChatReconciler = createAgentChatReconciler({
+    watchers: () => [services.chatOutbox, services.intent, services.feedback],
+    projects: services.projects,
+    policy: services.agentChat,
+    stopGroups: (projectId) => services.groupChat?.stopForProject(projectId),
+  });
+  agentChatReconciler.reconcile();
 }
 
 /** Fanout list used by `wireChatInjector`; populated by `installNotifications`. */
@@ -768,7 +793,7 @@ function stopOnQuit(services: Services, donePoll: NodeJS.Timeout, agentStatus: R
  * App startup once Electron is ready, in a fixed order: login-shell PATH, cold-launch argv scan
  * (after ready so `existsSync` sees the app-relative CWD), Windows app id, services, receivers,
  * agent status, group chats, boot rescan, window settings, IPC, P2P startup,
- * Claude notifications, main window, done notifier, ports fan-out, quit teardown.
+ * Claude notifications, agent chat reconciler, main window, done notifier, ports fan-out, quit teardown.
  */
 async function startApp(): Promise<void> {
   await adoptLoginShellPath();
@@ -812,6 +837,7 @@ async function startApp(): Promise<void> {
   // the function signature in this branch keeps the arg — pass it through so HEAD's hook-source
   // path still works alongside the new Fleet notice router.
   installNotifications(services, hooks);
+  installAgentChatReconciler(services);
   // The loopback agent service must be up (or have failed, logged) before the renderer can spawn a shell.
   services.agentBus = (await installAgentBus(services)) ?? undefined;
   installLegacyBlockOffer({ services, broadcast });
