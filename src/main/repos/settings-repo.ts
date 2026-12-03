@@ -52,6 +52,7 @@ export const DEFAULT_SETTINGS: SettingsMap = {
   'shell_nicknames':               {},
   'agent_bus_legacy_declined':     [],
   'agent_bus_shell_integration':   true,
+  'agent_chat_enabled':            true,
 };
 
 type MetaprojectPrivateKey = 'metaproject_restore_grant_v1' | 'metaproject_legacy_assignments_v1';

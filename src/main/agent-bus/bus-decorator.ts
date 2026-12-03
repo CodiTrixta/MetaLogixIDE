@@ -30,6 +30,8 @@ export interface BusDecoratorDeps {
   inheritedEnv?: () => Readonly<Record<string, string | undefined>>;
   /** True when argv spawns through `cmd.exe /c` (default `goesThroughCmdShim`). */
   goesThroughCmd?: (argv: string[]) => boolean;
+  /** Agent chat policy for the project; false → the launch is returned undecorated. Default: always on. */
+  chatEnabled?: (projectId: number) => boolean;
 }
 
 interface Resolved {

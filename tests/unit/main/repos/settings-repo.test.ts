@@ -578,6 +578,17 @@ describe('SettingsRepo', () => {
     });
   });
 
+  describe('agent_chat_enabled', () => {
+    it('defaults to on and is seeded into a fresh database (AC1)', () => {
+      const db = openDb(':memory:');
+      runMigrations(db, migrationsDir);
+      const repo = new SettingsRepo(db);
+      repo.seedDefaults();
+      expect(DEFAULT_SETTINGS.agent_chat_enabled).toBe(true);
+      expect(repo.get('agent_chat_enabled')).toBe(true);
+    });
+  });
+
   describe('retired chat_auto_onboard key', () => {
     function rawKeys(db: ReturnType<typeof openDb>): string[] {
       return (db.prepare('SELECT key FROM settings').all() as { key: string }[]).map((r) => r.key);

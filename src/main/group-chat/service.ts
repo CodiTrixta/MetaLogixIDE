@@ -185,6 +185,11 @@ export class GroupChatService {
     return this.changed(g);
   }
 
+  /** Stops every running group round of a project because agent chat was turned off for it. Body: Agent 2. */
+  stopForProject(projectId: number): void {
+    void projectId;
+  }
+
   remove(id: string): void {
     const g = this.must(id);
     if (!this.groups.remove(id)) throw new Error('Stop the conversation first');
