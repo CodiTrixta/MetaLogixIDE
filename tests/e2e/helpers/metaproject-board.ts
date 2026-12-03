@@ -13,6 +13,8 @@ import { BOARD_PATH, HOST, REMOTE_ID, type MetaprojectFixture } from './metaproj
 export const PROJECT = 'board-fixture-project';
 export const YAML_ORIGINAL =
   '# preserve this note\r\nboard_url: https://unused.example.invalid/board\r\nname: Fixture repository\r\n';
+/** /bin/sh does not exist on Windows; a failed launch reopens Settings and blocks the test. */
+const LAUNCH_SHELL = process.platform === 'win32' ? (process.env.ComSpec ?? 'cmd.exe') : '/bin/sh';
 type BuiltApp = { app: ElectronApplication; win: Page };
 type GuestAction = 'inspect' | 'draft' | 'logout';
 interface GuestSnapshot {
@@ -92,14 +94,17 @@ export async function createBoardProfile(): Promise<BoardProfile> {
         ],
         env: {
           HOME: home,
+          // On Windows os.homedir() reads USERPROFILE; without it the app opens the real ~/.metaide.
+          ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
           SHELL: '/bin/sh',
           PATH: process.env.PATH ?? '/usr/bin:/bin',
           ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
           METAIDE_TEST_MODE: '1',
           METAIDE_METAPROJECT_FIXTURE: '1',
           METAIDE_CLAUDE_PERMISSION_MODE: 'bypass',
-          METAIDE_DEFAULT_LAUNCH_FIRST: JSON.stringify({ argv: ['/bin/sh'], env: {} }),
-          METAIDE_DEFAULT_LAUNCH_SUBSEQUENT: JSON.stringify({ argv: ['/bin/sh'], env: {} }),
+          ...(process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          METAIDE_DEFAULT_LAUNCH_FIRST: JSON.stringify({ argv: [LAUNCH_SHELL], env: {} }),
+          METAIDE_DEFAULT_LAUNCH_SUBSEQUENT: JSON.stringify({ argv: [LAUNCH_SHELL], env: {} }),
         },
       });
       const paths = await app.evaluate(({ app }) => ({

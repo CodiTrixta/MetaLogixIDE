@@ -74,7 +74,9 @@ export function readAssignmentFile(root: string, directory: string): Metaproject
 export function commitAssignmentFile(file: AssignmentFile, link: Parameters<typeof editMetaprojectAssignment>[1], owns: () => boolean): MetaprojectResult<undefined> {
   if (!owns()) return failure('stale');
   const text = editMetaprojectAssignment(file.document, link);
-  if (Buffer.byteLength(text) > cap || !parseAssignmentDocument(text)) return failure('invalid-file');
+  const written = Buffer.byteLength(text) <= cap ? parseAssignmentDocument(text) : null;
+  // The edited bytes must read back as exactly the requested link (or none), never something nearby.
+  if (!written || written.projectId !== (link?.id ?? null) || written.origin !== (link?.origin ?? null)) return failure('invalid-file');
   const temp = resolve(file.path, '..', `.metaproject-${randomUUID()}.tmp`);
   let staged = false;
   try {

@@ -346,6 +346,53 @@ test('service rejection during Board open signs out the shared session without r
   expect(await readFile(profile.yaml, 'utf8')).toContain(`metaproject_origin: ${originA.origin}`);
 });
 
+test('a YAML file with lists, inline collections and folded text can be assigned', async ({
+  profile,
+  originA,
+}) => {
+  // Shaped like real project files: sequences of flow mappings, [] / {} values,
+  // folded block text, and a nested project_id that is not the board link.
+  const rich = [
+    '# Board mapping',
+    'identifier: FIX',
+    'board_description: >-',
+    '  A fixture board that spans',
+    '  two folded lines.',
+    'epics:',
+    '  - { id: 366, name: "E00 · Discovery & Blueprint" }   # RCO-1..37',
+    '  - { id: 367, name: "E01 · Member Foundation" }',
+    'claimable_states: [ready]',
+    'repos: []',
+    'environments: {}',
+    'secondary_projects:',
+    '  - project_id: 104',
+    '    scope: >',
+    '      Voice work that lives here.',
+    'documents:',
+    '  exclude:',
+    '    - CLAUDE.md          # agent instructions',
+    '    - "Docs/Notes: raw.md"',
+    '',
+  ].join('\n');
+  await writeFile(profile.yaml, rich);
+  const { win } = await profile.launch();
+  const settings = await configure(win, originA);
+  await settings.getByRole('button', { name: 'Close settings' }).click();
+  await openProject(win);
+  const assignment = await openAssignment(win);
+  await expect(assignment.getByText('No Metaproject assignment for this folder.')).toBeVisible();
+  await assignment.getByRole('button', { name: 'Sign in to Metaproject' }).click();
+  await signIn(win, originA);
+  await chooseProject(assignment);
+  await assignment.getByRole('button', { name: 'Save assignment' }).click();
+  await expect(
+    assignment.getByText(`Assigned to project #${REMOTE_ID} at ${originA.origin}.`),
+  ).toBeVisible();
+  expect(await readFile(profile.yaml, 'utf8')).toBe(
+    `${rich}project_id: ${REMOTE_ID}\nmetaproject_origin: ${originA.origin}\n`,
+  );
+});
+
 test('rescanning a folder with an externally removed assignment retires its open Board', async ({
   profile,
   originA,
