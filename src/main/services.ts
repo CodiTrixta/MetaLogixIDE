@@ -80,9 +80,9 @@ export interface Services {
   chatRoster?: () => import('./chat/roster').RosterRow[];
   /** Canonical self device name (the one `buildRoster` tags local rows with). */
   selfDevice?: string;
-  /** Tails `.metaide/chat-outbox.jsonl` in every project and routes new lines through `chat.append`. */
+  /** Tails `.metaide/chat-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts) and routes new lines through `chat.append`. */
   chatOutbox?: import('./chat/outbox-watcher').OutboxWatcher;
-  /** Tails `.metaide/intent-outbox.jsonl` in every project; drives the
+  /** Tails `.metaide/intent-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts); drives the
    *  "what each agent is doing" badge in the renderer. */
   intent?: import('./chat/intent-watcher').IntentWatcher;
   feedback?: import('./feedback/outbox-watcher').FeedbackWatcher;

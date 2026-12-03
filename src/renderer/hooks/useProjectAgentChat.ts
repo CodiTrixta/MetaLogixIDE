@@ -1,4 +1,4 @@
-/** One project's agent chat choice for the project settings tab: loads it from `projects:list`, saves it through `projects:set-agent-chat` and hands the saved project to `onSaved`. `notice` turns on after a save that changed the value and stays until unmount; `failed` is set by a failed save and cleared by the next attempt. The IDE value follows `settings:changed`. */
+/** One project's agent chat choice for the project settings tab: loads it from `projects:list`, saves it through `projects:set-agent-chat` and hands the saved project to `onSaved`. `notice` turns on after a save that changed the value and stays until unmount; `failed` is set by a failed save and cleared by the next attempt; `loadFailed` is set when the project's choice cannot be loaded. The IDE value follows `settings:changed`. */
 import { useEffect, useRef, useState } from 'react';
 import type { Project } from '@shared/types';
 import { AGENT_CHAT_SETTING, type AgentChatChoice } from '@shared/agent-chat';
@@ -13,6 +13,7 @@ export interface ProjectAgentChatState {
   readonly saving: boolean;
   readonly notice: boolean;
   readonly failed: boolean;
+  readonly loadFailed: boolean;
   choose(next: AgentChatChoice | null): void;
 }
 
@@ -24,6 +25,7 @@ export function useProjectAgentChat(target: ProjectSettingsTarget, onSaved: (pro
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const savedRef = useRef(onSaved);
   savedRef.current = onSaved;
   const choiceRef = useRef(choice);
@@ -36,7 +38,7 @@ export function useProjectAgentChat(target: ProjectSettingsTarget, onSaved: (pro
       .then(({ projects }) => {
         if (live.current) setChoice(normalise(projects.find((p) => p.id === target.id)?.config.agentChat));
       })
-      .catch(() => { if (live.current) setFailed(true); });
+      .catch(() => { if (live.current) setLoadFailed(true); });
     return () => { live.current = false; };
   }, [target.id]);
 
@@ -55,5 +57,5 @@ export function useProjectAgentChat(target: ProjectSettingsTarget, onSaved: (pro
       .finally(() => { if (live.current) setSaving(false); });
   }
 
-  return { choice, ideOn, saving, notice, failed, choose };
+  return { choice, ideOn, saving, notice, failed, loadFailed, choose };
 }

@@ -17,8 +17,7 @@ import { startFeedbackWatcher } from './feedback/outbox-watcher';
 import { createRateLimiter } from './feedback/rate-limit';
 import { installAgentBus } from './agent-bus/install';
 import { installLegacyBlockOffer } from './agent-bus/legacy-offer';
-import { createAgentChatReconciler, type AgentChatReconciler } from './agent-chat/reconciler';
-import { AGENT_CHAT_SETTING } from '@shared/agent-chat';
+import { changesAgentChat, createAgentChatReconciler, type AgentChatReconciler } from './agent-chat/reconciler';
 import { isWorkerWindowId } from './p2p/worker/windowWorker';
 import { buildServices, type Services } from './services';
 import { createCredentialStore } from './credential-store';
@@ -380,12 +379,6 @@ export function tileAllOurWindows(): number {
 
 /** Set once the outbox watchers exist; `broadcast` asks it to re-apply agent chat state on relevant events. */
 let agentChatReconciler: AgentChatReconciler | null = null;
-
-/** True for the events after which the set of projects with agent chat on may have changed. */
-function changesAgentChat(channel: string, payload: unknown): boolean {
-  if (channel === 'projects:changed') return true;
-  return channel === 'settings:changed' && (payload as { key?: unknown } | null)?.key === AGENT_CHAT_SETTING;
-}
 
 function broadcast(channel: string, payload: unknown): void {
   if (agentChatReconciler && changesAgentChat(channel, payload)) agentChatReconciler.reconcile();

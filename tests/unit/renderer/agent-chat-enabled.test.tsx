@@ -170,6 +170,19 @@ describe('GeneralPanel agent chat switch (AC1, AC2, AC8, AC10)', () => {
     await click();
     expect(screen.queryByTestId(AGENT_CHAT_TESTIDS.ideNotice)).toBeNull();
     expect(toggle().checked).toBe(true);
+    expect(screen.getByTestId(AGENT_CHAT_TESTIDS.ideError).textContent).toBe(AGENT_CHAT_COPY.saveFailed);
+    expect(screen.getByTestId(AGENT_CHAT_TESTIDS.ideError).getAttribute('role')).toBe('alert');
+  });
+
+  it('clears the save error on the next successful save', async () => {
+    bridge.failSet = true;
+    await mountPanel();
+    await click();
+    expect(screen.queryByTestId(AGENT_CHAT_TESTIDS.ideError)).not.toBeNull();
+    bridge.failSet = false;
+    await click();
+    expect(screen.queryByTestId(AGENT_CHAT_TESTIDS.ideError)).toBeNull();
+    expect(screen.queryByTestId(AGENT_CHAT_TESTIDS.ideNotice)).not.toBeNull();
   });
 
   it('opens no confirmation dialog when switching Off (D7)', async () => {

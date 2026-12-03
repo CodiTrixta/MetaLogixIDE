@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   ide: undefined as unknown,
   stored: undefined as unknown,
   failSave: false,
+  failList: false,
   calls: [] as Array<{ channel: string; payload: unknown }>,
   listeners: new Map<string, Set<(p: unknown) => void>>(),
 }));
@@ -31,6 +32,7 @@ vi.mock('@renderer/api', () => ({
     invoke: async (channel: string, payload: { key?: string; choice?: unknown }) => {
       bridge.calls.push({ channel, payload });
       if (channel === 'settings:get') return { value: payload.key === 'agent_chat_enabled' ? bridge.ide : undefined };
+      if (channel === 'projects:list' && bridge.failList) throw new Error('boom');
       if (channel === 'projects:list') return { projects: [project(bridge.stored)] };
       if (channel === 'shells:cli-profiles-list') return { profiles: [] };
       if (channel === 'projects:set-agent-chat') {
@@ -52,7 +54,7 @@ async function mount(onSaved: (p: Project) => void = () => undefined) {
 }
 
 beforeEach(() => {
-  bridge.ide = undefined; bridge.stored = undefined; bridge.failSave = false;
+  bridge.ide = undefined; bridge.stored = undefined; bridge.failSave = false; bridge.failList = false;
   bridge.calls = []; bridge.listeners.clear();
 });
 afterEach(() => { cleanup(); });
@@ -148,6 +150,13 @@ describe('ProjectAgentChatRow', () => {
     expect(screen.getByTestId(TESTIDS.projectError).textContent).toBe(COPY.saveFailed);
     expect(screen.queryByTestId(TESTIDS.projectNotice)).toBeNull();
     expect(select().value).toBe('on');
+  });
+
+  it('shows the load-failed copy, not the save-failed copy, and keeps the select disabled when loading fails', async () => {
+    bridge.failList = true;
+    await mount();
+    expect(screen.getByTestId(TESTIDS.projectError).textContent).toBe(COPY.loadFailed);
+    expect(select().disabled).toBe(true);
   });
 
   it('reflects the saved choice in the select', async () => {

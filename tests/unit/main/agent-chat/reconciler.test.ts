@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import log from 'electron-log/main';
-import { createAgentChatReconciler, type ReconcilerWatcher } from '@main/agent-chat/reconciler';
+import { AGENT_CHAT_SETTING } from '@shared/agent-chat';
+import { changesAgentChat, createAgentChatReconciler, type ReconcilerWatcher } from '@main/agent-chat/reconciler';
 
 interface Row { id: number; path: string }
 
@@ -150,4 +151,30 @@ describe('createAgentChatReconciler', () => {
     reconciler.reconcile();
     expect(w.calls).toEqual(['add 1 /p/a']);
   });
+});
+
+describe('changesAgentChat', () => {
+  it('is true for projects:changed whatever the payload', () => {
+    expect(changesAgentChat('projects:changed', undefined)).toBe(true);
+    expect(changesAgentChat('projects:changed', null)).toBe(true);
+  });
+
+  it('is true for settings:changed on the agent chat key', () => {
+    expect(changesAgentChat('settings:changed', { key: AGENT_CHAT_SETTING })).toBe(true);
+  });
+
+  it('is false for settings:changed on another key', () => {
+    expect(changesAgentChat('settings:changed', { key: 'theme' })).toBe(false);
+  });
+
+  it('is false for other channels, even with the agent chat key', () => {
+    expect(changesAgentChat('chat:changed', { key: AGENT_CHAT_SETTING })).toBe(false);
+  });
+
+  it.each([null, undefined, 'agent_chat_enabled', 42, {}, { key: 1 }])(
+    'is false for settings:changed with garbage payload %j',
+    (payload) => {
+      expect(changesAgentChat('settings:changed', payload)).toBe(false);
+    },
+  );
 });
