@@ -140,7 +140,7 @@ describe('installClaudeNotifications', () => {
     const s = sessions.issue(K);
     emit({ sessionId: s.id, shell: K, event: NEEDS_INPUT });
     const n = FakeNotification.instances[0]!;
-    expect(n.opts.title).toBe('api — shell 1');
+    expect(n.opts.title).toBe('api — Claude needs permission');
     n.emit('click');
     expect(main.calls).toEqual(['show', 'focus']);
     expect(broadcast).toHaveBeenCalledWith('shell:focus-request', K);

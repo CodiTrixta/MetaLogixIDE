@@ -32,6 +32,10 @@ import { installFleetNotices } from './notifications/fleet-notices';
 import { installAgentStatus } from './agent-status/install';
 import { createHookFanout, type HookSource } from './claude-hooks/hook-fanout';
 import { dockIconPath, windowIconOption } from './app-icon';
+import { shellTabOf } from './notifications/shell-tab';
+import { lastReplyText } from './notifications/notification-content';
+import { readFileTail } from './claude-hooks/prompt-cache-tracker';
+import { isClaudeTranscriptPath } from './claude-hooks/hook-event';
 import { installGroupChat, type InstalledGroupChat } from './group-chat/install';
 import { wireActivityLog } from './activity/wire';
 import { rescanRootsAtBoot } from './startup/boot-rescan';
@@ -597,6 +601,19 @@ function trackActivity(services: Services): void {
 }
 
 /** Wires Claude hook events to OS notifications and the project activity log, resolving target windows from this module's state. */
+/** A shell's tab position and label in its project, for notification titles. */
+function notificationShellTab(services: Services, projectId: number, shellIndex: number): ReturnType<typeof shellTabOf> {
+  const rows = services.shells.list();
+  return shellTabOf({ projectId, shellIndex }, services.ptyManager.liveShells(), (p, i) =>
+    rows.find((r) => r.projectId === p && r.shellIndex === i)?.launchArgv);
+}
+
+/** First text of Claude's last reply, read from the tail of a validated transcript path. */
+async function lastClaudeReply(services: Services, transcriptPath: string): Promise<string | null> {
+  if (!isClaudeTranscriptPath(transcriptPath, services.homeDir)) return null;
+  return lastReplyText(await readFileTail(transcriptPath, 256 * 1024));
+}
+
 function installNotifications(services: Services, hooks: HookSource): void {
   installClaudeNotifications({
     hooks,
@@ -621,6 +638,8 @@ function installNotifications(services: Services, hooks: HookSource): void {
       shellIndex: shell.shellIndex,
       projectName: services.projects.get(shell.projectId)?.name.slice(0, 200) ?? null,
     }) ?? false,
+    shellTab: (shell) => notificationShellTab(services, shell.projectId, shell.shellIndex),
+    lastReply: (path) => lastClaudeReply(services, path),
   });
   wireActivityLog({
     hooks,
@@ -766,6 +785,7 @@ function startCommandDoneNotifier(services: Services): NodeJS.Timeout {
     popout: (key) => popoutWindows.get(key),
     isPopped: (key) => popoutWindows.has(key),
     projectName: (projectId) => services.projects.get(projectId)?.name,
+    shellTab: (projectId, shellIndex) => notificationShellTab(services, projectId, shellIndex),
     notificationClass: Notification,
     broadcast,
   });

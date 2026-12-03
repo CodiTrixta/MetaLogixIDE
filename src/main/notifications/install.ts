@@ -5,6 +5,7 @@ import type { ClaudeHookHistory } from './claude-hook-history';
 import { ClaudeNotifier, type ClaudeNotice, type ClaudeNotifyToggle } from './claude-notifier';
 import { OsNotifications, type NotificationConstructor } from './os-notifications';
 import type { ViewedShells, WindowView } from './viewed-shells';
+import type { ShellTab } from './notification-content';
 
 /** The slice of a `BrowserWindow` navigation needs. */
 export interface NavWindow {
@@ -46,6 +47,10 @@ export interface InstallDeps {
   broadcast(channel: 'shell:focus-request', payload: ShellKey): void;
   /** Hands a notice to the fleet's active IDE instance; true skips the local notification. */
   forwardToFleet?: (shell: ShellKey, notice: ClaudeNotice) => boolean;
+  /** The shell's tab position and label, for notification titles. */
+  shellTab?: (shell: ShellKey) => ShellTab | null;
+  /** First text of Claude's last reply from a transcript path, for finished notices. */
+  lastReply?: (transcriptPath: string) => Promise<string | null>;
 }
 
 const live = (w: NavWindow | null): NavWindow | null => (w && !w.isDestroyed() ? w : null);
@@ -94,6 +99,8 @@ export function installClaudeNotifications(deps: InstallDeps): ClaudeNotifier {
     settings: deps.settings,
     projectName: (id) => deps.projects.get(id)?.name ?? null,
     forward: deps.forwardToFleet ?? (() => false),
+    shellTab: deps.shellTab,
+    lastReply: deps.lastReply,
   });
   deps.hooks.onHook((hook) => deps.history.handle(hook));
   deps.history.onHookApplied((applied) => notifier.handle(applied));
