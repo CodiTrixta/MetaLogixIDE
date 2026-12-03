@@ -335,7 +335,7 @@ version footer and the Done bar. Each section is its own module in
 
 | File | Responsibility |
 |---|---|
-| `GeneralPanel.tsx` | Appearance, Fonts, Terminal, Workspace and Notifications sections. Loads and saves the General settings, including the "Record agent activity" switch (`activity_log_enabled`) in Workspace. |
+| `GeneralPanel.tsx` | Appearance, Fonts, Terminal, Workspace and Notifications sections. Loads and saves the General settings, including the "Record agent activity" switch (`activity_log_enabled`) and the "Agent chat" switch (`agent_chat_enabled`) in Workspace. |
 | `TerminalEngineControl.tsx` | Terminal engine radios. Displays the saved value while a save is pending. On failure, retains the previous value and reports the error. |
 | `TerminalPaddingControl.tsx` | Horizontal and vertical padding fields. Enter or blur commits a whole number from 0 to 32 px. Reset restores the default for that axis. |
 | `RootsPanel.tsx`, `LaunchPanel.tsx`, `MetaprojectPanel.tsx` | The other sections. |
@@ -1864,6 +1864,26 @@ Rules the code keeps:
   rate limiter (`src/main/index.ts:707-709`).
 - **A failed service changes nothing else.** With no handle, the decorator
   returns the launch unchanged, so shells start as before.
+
+### Agent chat on/off switch
+
+The IDE setting `agent_chat_enabled` (default true) and the optional
+project choice `ProjectConfig.agentChat` (`'on' | 'off' | null`) decide
+whether agent chat runs for a project. The user guide is the "Turn agent
+chat off" section of `docs/agent-bus.md`.
+
+| Layer | File | Role |
+|---|---|---|
+| Contract | `src/shared/agent-chat.ts` | `resolveAgentChat` (project choice wins in both directions; a non-boolean IDE value counts as on; any other project value means Use IDE setting) and the pinned refusal and group-stop strings. |
+| Logic | `src/main/agent-chat/policy.ts` | `isEnabled(projectId)` reads the setting and the project config on every call. An unknown project counts as on. Exposed as `services.agentChat`. |
+| Logic | `src/main/agent-chat/reconciler.ts` | Adds the enabled projects to the chat, intent and feedback outbox watchers and removes the others. Calls `GroupChatService.stopForProject` when a project turns off. Runs at start and on every main-side `settings:changed` (`agent_chat_enabled`) and `projects:changed`, so projects added after start are watched too. Never throws. |
+| Logic | `src/main/domain/project-agent-chat.ts` | Validates and saves the `projects:set-agent-chat` request. |
+| Gates | `agent-bus/bus-decorator.ts`, `agent-bus/mcp-handler.ts`, `chat/inject.ts`, `ipc/register.ts` (`chat:append`), `group-chat/service.ts`, `p2p/hub.ts` | Each asks the policy at the event: spawn, tool call, chat entry (before the reply cap, so held messages stay held), composer post, group `create`/`say`, and the `chat.append` / `chat.sync_since` relay. |
+| UI | `src/renderer/hooks/useAgentChatEnabled.ts`, `components/ProjectAgentChatRow.tsx`, `hooks/useProjectAgentChat.ts`, `components/settings/GeneralPanel.tsx`, `App.tsx`, `components/ActivityBar.tsx` | The switch, the project choice, and hiding the dock, its button and its shortcuts. Copy and test ids are in `src/renderer/agent-chat-contract.ts`. |
+
+The MCP server keeps running when agent chat is off; refusal is per
+project. A live agent cannot drop its loaded tool list, so its calls are
+refused instead.
 
 ## Data Flow
 
