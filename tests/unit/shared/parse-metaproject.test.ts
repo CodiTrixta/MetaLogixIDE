@@ -22,10 +22,53 @@ it.each(['project_id: 1\nProject_Id: 2', '"project_id": 12', 'project_id: &ancho
 
 it.each([
   'other: [not, closed', 'other: {nested: [incomplete}', 'other: "unclosed',
-  'other: |-\n  a\n  b', 'other: one\n  nested: bad', 'other:\n  nested: [bad',
+  'other: one\n  nested: bad', 'other:\n  nested: [bad',
   'other:\n  nested: good\n   invalid: indentation', 'other:\n  duplicate: yes\n  duplicate: no',
   'other: first: second', 'other:\n  child: 1\n child: 2',
 ])('fails closed on unrelated syntax that cannot be verified: %s', text => {
+  expect(parseAssignmentDocument(text)).toBeNull();
+});
+
+it('accepts lists, flow collections and block text, and edits only the root fields', () => {
+  const text = [
+    '# Board mapping',
+    'project_id: 127',
+    'board_description: >-',
+    '  project_id: 5 is just text here',
+    'epics:',
+    '  - { id: 366, name: "E00 · Discovery & Blueprint" }   # RCO-1..37',
+    'claimable_states: [ready]',
+    'repos: []',
+    'environments: {}',
+    'secondary_projects:',
+    '  - project_id: 104',
+    '    scope: |',
+    '      Voice work.',
+    'documents:',
+    '  exclude:',
+    '    - CLAUDE.md          # agent instructions',
+    '',
+  ].join('\r\n');
+  const doc = parseAssignmentDocument(text);
+  if (!doc) throw new Error('rich fixture rejected');
+  expect(doc.projectId).toBe(127);
+  expect(editMetaprojectAssignment(doc, { id: remoteProjectId.parse(9), origin: 'https://example.test' }))
+    .toBe(text.replace('project_id: 127', 'project_id: 9') + 'metaproject_origin: https://example.test\r\n');
+  expect(editMetaprojectAssignment(doc, null)).toBe(text.replace('project_id: 127\r\n', ''));
+});
+
+it('treats a file without root assignment fields as unassigned', () => {
+  expect(parseAssignmentDocument('')?.projectId).toBeNull();
+  expect(parseAssignmentDocument('# only a comment\n')?.projectId).toBeNull();
+  expect(parseAssignmentDocument('list:\n  - project_id: 104\n')?.projectId).toBeNull();
+});
+
+it.each([
+  'project_id: 1\n---\nproject_id: 2', '%YAML 1.2\n---\nproject_id: 1', 'project_id: 1\n...\n',
+  '{project_id: 1}', 'base: &b {project_id: 3}\n<<: *b', 'project_id: !!str 12', 'project_id: *alias',
+  'project_id:\n  12', 'project_id: [12]', 'project_id: |\n  12', '? project_id\n: 12', 'project_id: "12"\nPROJECT_ID: 13',
+  '- project_id: 12',
+])('rejects assignment fields it cannot place exactly: %s', text => {
   expect(parseAssignmentDocument(text)).toBeNull();
 });
 
@@ -43,7 +86,7 @@ it.each(["'Dave''s: plan' # label", '"first: second" # label', 'https://example.
   expect(editMetaprojectAssignment(doc, null)).toBe(text);
 });
 
-it.each(["'unterminated", '"bad\\escape"', '"quoted"#missing-separator', "'closed' extra", ': ambiguous'])('rejects malformed scalar tokens: %s', value => {
+it.each(["'unterminated", '"bad\\qescape"', '"quoted"#missing-separator', "'closed' extra", ': ambiguous'])('rejects malformed scalar tokens: %s', value => {
   expect(parseAssignmentDocument(`other: ${value}\n`)).toBeNull();
 });
 
