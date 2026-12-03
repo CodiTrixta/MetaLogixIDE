@@ -153,6 +153,10 @@ describe('buildPaletteCommands', () => {
     const rows = buildPaletteCommands(d).filter((c) => c.category === 'Settings');
     expect(rows.map((c) => c.title)).toEqual([
       'Settings: General',
+      'Settings: Appearance',
+      'Settings: Terminal',
+      'Settings: Agents',
+      'Settings: Notifications',
       'Settings: Root directories',
       'Settings: Launch commands',
       'Settings: Environment',

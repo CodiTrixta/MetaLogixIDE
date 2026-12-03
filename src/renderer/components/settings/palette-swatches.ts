@@ -1,4 +1,5 @@
-import type { ThemePalette } from '@renderer/hooks/useTheme';
+/** Families with a card today; Agent 3 replaces this file with FAMILY_SWATCHES (setup keeps three cards). */
+type CardPalette = 'default' | 'catppuccin' | 'rose-pine';
 
 /** Four preview colours, left to right: base, accent, green, highlight. */
 export type SwatchSet = readonly [string, string, string, string];
@@ -9,7 +10,7 @@ export type SwatchSet = readonly [string, string, string, string];
  * cannot be read from the live theme tokens.
  */
 export const PALETTE_SWATCHES: Readonly<
-  Record<ThemePalette, { readonly label: string; readonly dark: SwatchSet; readonly light: SwatchSet }>
+  Record<CardPalette, { readonly label: string; readonly dark: SwatchSet; readonly light: SwatchSet }>
 > = {
   default: {
     label: 'Default',

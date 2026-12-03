@@ -9,7 +9,7 @@ interface Props {
   readonly onSelect: (palette: ThemePalette) => void;
 }
 
-const PALETTES = Object.keys(PALETTE_SWATCHES) as ThemePalette[];
+const PALETTES = Object.keys(PALETTE_SWATCHES) as (keyof typeof PALETTE_SWATCHES)[];
 
 const CARD = 'pressable flex w-[152px] flex-col items-stretch gap-[9px] rounded-xl p-2.5 text-left text-[13px] transition-colors focus-visible:rounded-xl';
 const SELECTED = 'bg-[--accent-soft] shadow-[inset_0_0_0_1.5px_var(--accent)]';

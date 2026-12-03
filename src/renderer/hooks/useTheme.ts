@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '@renderer/api';
+import {
+  DEFAULT_ACCENT,
+  THEME_STORAGE_KEYS,
+  isThemeFamily,
+  type AccentId,
+  type ThemeFamily,
+} from '@renderer/theme/theme-contract';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type ThemePalette = 'default' | 'catppuccin' | 'rose-pine';
+export type ThemePalette = ThemeFamily;
 
-const STORAGE_KEY = 'metaide.theme.v2';
-const PALETTE_KEY = 'metaide.theme.palette';
+const STORAGE_KEY = THEME_STORAGE_KEYS.mode;
+const PALETTE_KEY = THEME_STORAGE_KEYS.family;
 const CHANGE_EVENT = 'metaide:theme-changed';
 
 function readMode(): ThemeMode {
@@ -15,7 +22,7 @@ function readMode(): ThemeMode {
 
 function readPalette(): ThemePalette {
   const value = localStorage.getItem(PALETTE_KEY);
-  return value === 'catppuccin' || value === 'rose-pine' ? value : 'default';
+  return isThemeFamily(value) ? value : 'default';
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -39,6 +46,8 @@ export function useTheme(): {
   effective: 'light' | 'dark';
   setMode: (mode: ThemeMode) => void;
   setPalette: (palette: ThemePalette) => void;
+  accent: AccentId;
+  setAccent: (accent: AccentId) => void;
   cycle: () => void;
 } {
   const mode = useSyncExternalStore(subscribe, readMode);
@@ -74,5 +83,9 @@ export function useTheme(): {
     savePreference(STORAGE_KEY, dark ? 'light' : 'dark');
   }, [systemDark]);
 
-  return { mode, palette, effective, setMode, setPalette, cycle };
+  // Setup stub (plan S3): Agent 2 implements accent storage, overrides and data-accent.
+  const accent: AccentId = DEFAULT_ACCENT[palette][effective];
+  const setAccent = useCallback((next: AccentId) => void next, []);
+
+  return { mode, palette, effective, setMode, setPalette, accent, setAccent, cycle };
 }
