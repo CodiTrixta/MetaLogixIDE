@@ -11,6 +11,8 @@ export const AGENT_CHAT_TESTIDS = {
   ideToggle: 'agent-chat-toggle',
   /** Notice under the IDE switch after a changed save (AC8). */
   ideNotice: 'agent-chat-notice',
+  /** Save error under the IDE switch. */
+  ideError: 'agent-chat-error',
   /** Project choice select in the local project settings tab. */
   projectSelect: 'project-settings-agent-chat',
   /** Notice under the project select after a changed save (AC8). */
@@ -32,4 +34,6 @@ export const AGENT_CHAT_COPY = {
   notice:
     'Running agents are not restarted. Agents in shells that are already open keep the tools they had (or lack) until you open a new shell.',
   saveFailed: 'Could not save agent chat. The previous choice is still in use.',
+  /** Shown under the project select when the project's current choice could not be loaded. */
+  loadFailed: 'Could not load the agent chat setting for this project.',
 } as const;
