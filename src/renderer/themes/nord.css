@@ -43,8 +43,8 @@
   --term-bright-cyan: #8fbcbb;
   --term-bright-white: #eceff4;
   --icon-md: #88c0d0;
-  --icon-img: #b48ead;
-  --icon-code: #a3be8c;
+  --icon-img: #d08770;
+  --icon-code: #ebcb8b;
   --icon-mute: #a9b3c5;
   --danger: #d9848c;
   --agent-idle: #a3be8c;
@@ -107,8 +107,8 @@
   --term-bright-cyan: #6d8f8e;
   --term-bright-white: #2e3440;
   --icon-md: #5e81ac;
-  --icon-img: #8b6d85;
-  --icon-code: #6a7b5b;
+  --icon-img: #a06856;
+  --icon-code: #8a6f3e;
   --icon-mute: #4c566a;
   --danger: #a54e57;
   --agent-idle: #4e6b3c;
@@ -172,8 +172,8 @@
     --term-bright-cyan: #6d8f8e;
     --term-bright-white: #2e3440;
     --icon-md: #5e81ac;
-    --icon-img: #8b6d85;
-    --icon-code: #6a7b5b;
+    --icon-img: #a06856;
+    --icon-code: #8a6f3e;
     --icon-mute: #4c566a;
     --danger: #a54e57;
     --agent-idle: #4e6b3c;
