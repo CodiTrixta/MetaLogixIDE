@@ -2,7 +2,7 @@ import type { ThemePalette } from '@renderer/hooks/useTheme';
 import { CheckIcon } from '@renderer/components/CheckIcon';
 import { ICON_SIZE } from '@renderer/components/icon-size';
 import { SETTINGS_TAB_TESTIDS } from '@renderer/components/settings/settings-tabs-contract';
-import { ACCENT_TABLE, FAMILY_SWATCHES } from '@renderer/theme/accent-table';
+import { accentValues, FAMILY_SWATCHES } from '@renderer/theme/accent-table';
 import { DEFAULT_ACCENT, FAMILY_LABELS, THEME_FAMILY_IDS, type EffectiveMode, type ThemeFamily } from '@renderer/theme/theme-contract';
 
 interface Props {
@@ -11,11 +11,9 @@ interface Props {
   readonly onSelect: (palette: ThemePalette) => void;
 }
 
-type AccentByMode = Readonly<Record<string, Readonly<Record<EffectiveMode, { readonly accent: string }>>>>;
-
 function previewColours(family: ThemeFamily, mode: EffectiveMode): readonly string[] {
   const [base, green, highlight] = FAMILY_SWATCHES[family][mode];
-  const accent = (ACCENT_TABLE[family] as AccentByMode)[DEFAULT_ACCENT[family][mode]]![mode].accent;
+  const { accent } = accentValues(family, DEFAULT_ACCENT[family][mode], mode);
   return [base, accent, green, highlight];
 }
 

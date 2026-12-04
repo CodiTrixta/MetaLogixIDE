@@ -7,6 +7,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { mermaidThemeVariables } from '@renderer/markdown/mermaid/mermaidPalette';
+import { accentOverrides } from '@renderer/theme/accent-style';
+import { ACCENT_IDS, DEFAULT_ACCENT, type AccentId } from '@renderer/theme/theme-contract';
 import { THEME_TOKEN_NAMES, type ThemeTokens } from '@renderer/markdown/mermaid/paletteContract';
 import {
   ALL_COMBOS,
@@ -18,6 +20,7 @@ import {
   evalColour,
   htmlEl,
   type Combo,
+  type Decl,
   type State,
 } from '../helpers/css-cascade';
 
@@ -31,8 +34,8 @@ const STATES: ReadonlyArray<readonly [string, State]> = [
 const channel = (v: number): string => (v * 255).toFixed(3);
 
 /** The `<html>` computed value of every palette token, as the DOM adapter would read it. */
-function rootTokens(combo: Combo, state: State): ThemeTokens {
-  const decls = cascade(allRules(), [htmlEl(combo, state)], envOf(combo, state));
+function rootTokens(combo: Combo, state: State, inline?: readonly Decl[]): ThemeTokens {
+  const decls = cascade(allRules(), [htmlEl(combo, state, inline)], envOf(combo, state));
   const entries = Object.entries(THEME_TOKEN_NAMES).map(([field, name]) => {
     const { c, a } = evalColour(`var(${name})`, { decls });
     return [field, `rgba(${c.map(channel).join(', ')}, ${a})`];
@@ -53,5 +56,21 @@ describe.each(ALL_COMBOS)('$label Mermaid palette', (combo) => {
   test.each(STATES)('%s: mermaidThemeVariables derives a palette', (_, state) => {
     const tokens = rootTokens(combo, state);
     expect(() => mermaidThemeVariables(tokens, combo.resolved)).not.toThrow();
+  });
+});
+
+const NON_DEFAULT_CASES = ALL_COMBOS.filter((c) => !c.theme.startsWith('system')).flatMap((combo) =>
+  (ACCENT_IDS[combo.palette] as readonly AccentId[])
+    .filter((accent) => accent !== DEFAULT_ACCENT[combo.palette][combo.resolved])
+    .map((accent) => [`${combo.label} ${accent}`, combo, accent] as const),
+);
+
+describe('Mermaid palette under every non-default accent', () => {
+  it.each(NON_DEFAULT_CASES)('%s: mermaidThemeVariables derives a palette', (label, combo, accent) => {
+    const overrides = accentOverrides(combo.palette, combo.resolved, accent);
+    const tokens = rootTokens(combo, BASE, Object.entries(overrides ?? {}));
+    const check = () => expect(() => mermaidThemeVariables(tokens, combo.resolved), label).not.toThrow();
+    if (KNOWN_BROKEN.has(combo.label)) expect(check).toThrow();
+    else check();
   });
 });

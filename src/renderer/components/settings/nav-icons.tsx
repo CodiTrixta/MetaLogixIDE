@@ -13,7 +13,7 @@ export type SettingsSection =
   | 'terminal'
   | 'agents'
   | 'notifications'
-  | 'roots' 
+  | 'roots'
   | 'launch'
   | 'env'
   | 'metaproject'

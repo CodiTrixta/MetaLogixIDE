@@ -45,8 +45,8 @@ const NOTIFY_FIELD: Readonly<Record<NotifyKey, keyof NotificationsBoardValues>> 
 };
 
 const read = (key: keyof SettingsMap) => api.invoke('settings:get', { key });
-const save = (key: keyof SettingsMap, value: unknown): void => {
-  void api.invoke('settings:set', { key, value } as never);
+const save = <K extends keyof SettingsMap>(key: K, value: SettingsMap[K]): void => {
+  void api.invoke('settings:set', { key, value });
 };
 
 /** Loads the General tab's five settings keys in one batch. */

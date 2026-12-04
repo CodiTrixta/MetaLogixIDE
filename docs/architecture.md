@@ -350,7 +350,8 @@ controls through `useSyncExternalStore`. Local events synchronize controls withi
 a window; storage events synchronize other renderer windows. `App` initializes
 the preferences for main and popout windows. The hook applies `data-theme` and
 `data-palette` before paint, and keeps Electron native chrome in step with the
-mode. `src/renderer/styles.css` defines each family's tokens, and the family CSS
+mode. `src/renderer/styles.css` defines the metaIDE, Catppuccin and Rosé Pine tokens, and
+`src/renderer/themes/nord.css` and `themes/tokyonight.css` define Nord and Tokyo Night. Each family's CSS
 already paints that family's default accent. Chrome, inputs, status icons, syntax
 highlighting and terminal colours use these tokens. Accent-filled controls use
 `--accent-text` rather than a fixed white foreground.
@@ -668,7 +669,7 @@ chrome"). `styles.css` is not changed by this layer. On macOS:
 | Split-shell cards | Each card uses the terminal sheet surface. Presets and Custom set the opacity of both cards without changing the workspace chrome in the gap. |
 | Raw `--panel`, `--panel-strong`, `--chat-surface` | Same colour, alpha 1, so menus, popovers and inputs are never more translucent than before. |
 
-**Custom terminal opacity.** Settings → Appearance → Frosted glass
+**Custom terminal opacity.** Settings → Terminal → Terminal frost
 keeps the terminal presets and adds Custom. The 10–100% slider previews the
 background in the current window and saves at the end of the edit. Open
 windows receive the saved value. Reset returns to 70%. The setting does not
@@ -759,8 +760,9 @@ because the CSP forbids an inline script. Attribute names live in
 **Frosted glass settings.** Settings > Appearance shows a Frosted
 glass group after Window opacity, on macOS and Linux
 (`src/renderer/components/settings/FrostedGlassGroup.tsx`, with
-`FrostLevelRow.tsx` and `MaterialRow.tsx`). It holds four
-settings, declared in `src/shared/frosted-glass.ts`:
+`FrostLevelRow.tsx` and `MaterialRow.tsx`). It holds three of the four frost
+settings declared in `src/shared/frosted-glass.ts`; `terminal_frost_level` lives on
+Settings > Terminal (`TerminalFrostRow.tsx`), disabled while Frosted chrome is off:
 
 | Key | Values | Default |
 |---|---|---|

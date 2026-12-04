@@ -17,11 +17,21 @@ describe('AccentPicker', () => {
   it.each(THEME_FAMILY_IDS)('%s: one named radio per accent, in picker order, 6 to 8', (family) => {
     const { group } = setup(family, ACCENT_IDS[family][0]);
     const radios = within(group).getAllByRole('radio');
-    expect(radios.map((r) => r.getAttribute('aria-label'))).toEqual(
+    expect(radios.map((r) => r.textContent)).toEqual(
       ACCENT_IDS[family].map((id) => ACCENT_LABELS[id as keyof typeof ACCENT_LABELS]),
     );
     expect(radios.length).toBeGreaterThanOrEqual(6);
     expect(radios.length).toBeLessThanOrEqual(8);
+  });
+
+  it('shows each name as visible text and names the radio from it alone, never doubled', () => {
+    setup('catppuccin', 'blue');
+    for (const id of ACCENT_IDS.catppuccin) {
+      const radio = screen.getByTestId(`accent-option-${id}`);
+      expect(radio.hasAttribute('aria-label')).toBe(false);
+      expect(within(radio).getByText(ACCENT_LABELS[id])).toBeTruthy();
+      expect(screen.getAllByRole('radio', { name: ACCENT_LABELS[id] })).toHaveLength(1);
+    }
   });
 
   it('exposes the group test id and an option test id per accent', () => {
