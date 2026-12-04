@@ -620,13 +620,19 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
   'projects:update-config':async (s, { id, config }) => ({ project: s.projects.updateConfig(id, validatedConfigPatch(config)) }),
   'projects:recents':      async (s, { limit }) => ({ projects: s.projects.listRecents(limit ?? 10) }),
 
-  'shells:launch': async (s, { projectId, forceFirst }) => {
+  'shells:launch': async (s, { projectId, forceFirst, reuseLive }) => {
     // Defence in depth behind the renderer's blocking modal: never spawn
     // Claude in Manual mode (the local, un-rewritten default) before the
     // user has made an explicit permission-mode choice.
     if (s.settings.get('claude_permission_mode') === null) throw new Error('Choose a Claude permission mode first');
     const projectRow = s.projects.get(projectId);
     if (!projectRow) throw new Error(`no project ${projectId}`);
+    // Opening a project only starts Claude when nothing of it is running: a
+    // primary tab the user closed while keeping other tabs stays closed.
+    if (reuseLive) {
+      const live = s.ptyManager.list().filter((e) => e.projectId === projectId).map((e) => e.shellIndex);
+      if (live.length > 0) return { shellIndex: Math.min(...live) };
+    }
     // forceFirst bypasses --continue and starts a brand-new session (used by
     // "Start fresh Claude session" and the corrupted-session overlay). Earlier
     // sessions stay on disk untouched: plain `claude` never resumes one, and
