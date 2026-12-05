@@ -38,6 +38,7 @@ import { paletteKeyAction } from './palette-keys';
 import { appShortcutAction } from './app-keys';
 import type { AppShortcutAction } from './shortcut-contract';
 import { SHORTCUT_COPY } from './shortcut-copy';
+import { useAgentChatEnabled } from './hooks/useAgentChatEnabled';
 import { useShortcutPlatform } from './shortcut-platform';
 import { routeTerminalKey, terminalTabAction } from './terminal-keys';
 import { GHOSTTY_HOST_SELECTOR } from '@shared/terminal-engine';
@@ -249,6 +250,9 @@ function MainApp() {
     false,
     (v): v is boolean => typeof v === 'boolean',
   );
+  const agentChatOn = useAgentChatEnabled(selected);
+  const agentChatOnRef = useRef(agentChatOn);
+  agentChatOnRef.current = agentChatOn;
   // Bumped by ⇧⌘A to focus the dock's composer without a mouse click; the
   // dock also auto-opens if it was closed when the shortcut fired.
   const [agentsComposerFocusTick, setAgentsComposerFocusTick] = useState(0);
@@ -638,7 +642,8 @@ function MainApp() {
         const materialChange =
           defaultCliNow !== defaultCliBefore
           || fresh.name !== cur.name
-          || fresh.path !== cur.path;
+          || fresh.path !== cur.path
+          || (fresh.config.agentChat ?? null) !== (cur.config.agentChat ?? null);
         if (materialChange) setSelected(fresh);              // (2)
       } catch { /* fine — next user action will refresh */ }
     });
@@ -771,8 +776,9 @@ function MainApp() {
         openNewTerminalRef.current(false, tabMotionRef.current?.launchResult());
       },
       'new-terminal-window': () => openNewTerminalRef.current(true),
-      'toggle-agents-dock': () => setAgentsDockOpen((x) => !x),
+      'toggle-agents-dock': () => { if (agentChatOnRef.current) setAgentsDockOpen((x) => !x); },
       'focus-agents-composer': () => {
+        if (!agentChatOnRef.current) return;
         setAgentsDockOpen(true);
         setAgentsComposerFocusTick((t) => t + 1);
       },
@@ -1087,9 +1093,10 @@ function MainApp() {
         <ActivityBar
           active={activeView}
           agentsOpen={agentsDockOpen}
+          agentsHidden={!agentChatOn}
           onSelect={(v) => {
             if (v === 'agents') {
-              setAgentsDockOpen((x) => !x);
+              if (agentChatOn) setAgentsDockOpen((x) => !x);
               return;
             }
             const next = sidebarOpen && activeView === v && v !== 'projects' ? 'projects' : v;
@@ -1377,7 +1384,7 @@ function MainApp() {
             )}
           </AnimatePresence>
         </div>
-        {agentsDockOpen && selected && !remotePane && (
+        {agentChatOn && agentsDockOpen && selected && !remotePane && (
           <>
             <ResizeHandle
               value={agentsDockWidth}

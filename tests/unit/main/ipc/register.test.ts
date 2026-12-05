@@ -73,7 +73,7 @@ describe('registerIpc', () => {
     const expected = [
       'roots:list', 'roots:add', 'roots:remove', 'roots:rescan',
       'projects:list', 'projects:open', 'projects:pin', 'projects:hide',
-      'projects:update-config', 'projects:recents',
+      'projects:update-config', 'projects:recents', 'projects:set-agent-chat',
       'shells:launch', 'shells:kill', 'shells:inspect-primary', 'shells:stop-primary', 'shells:resize', 'shells:write',
       'shells:alive-list', 'shells:pin',
       'settings:get', 'settings:set', 'settings:set-font', 'settings:set-app-env', 'settings:set-claude-permission-mode',

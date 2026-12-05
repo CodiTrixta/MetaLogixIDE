@@ -9,6 +9,7 @@ import { RemoteProjectSettings } from '@renderer/components/RemoteProjectSetting
 import type { ProjectDefaultAgentSnapshot } from '@renderer/project-default-agent-store';
 import { PROJECT_SETTINGS_COPY as COPY } from '@renderer/project-settings-contract';
 import { remoteWorkspace } from '@renderer/p2p/remote-workspace';
+import { AGENT_CHAT_COPY, AGENT_CHAT_TESTIDS } from '@renderer/agent-chat-contract';
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn<(channel: string, payload: unknown) => Promise<unknown>>(),
@@ -258,5 +259,15 @@ describe('remote project default agent', () => {
     expect(agentSelect().value).toBe('profile:Work');
     expect(screen.queryByRole('status')).toBeNull();
     expect(bridge.invoke).toHaveBeenLastCalledWith(...load('host-b'));
+  });
+
+  it('has no Agent chat control: the remote tab is unchanged (AC9)', async () => {
+    bridge.invoke.mockResolvedValueOnce({ result: settings });
+    renderPanel(panel());
+    await screen.findByRole('option', { name: 'Codex' });
+    expect(screen.queryByTestId(AGENT_CHAT_TESTIDS.projectSelect)).toBeNull();
+    expect(screen.queryByRole('combobox', { name: AGENT_CHAT_COPY.projectLabel })).toBeNull();
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain(AGENT_CHAT_COPY.notice);
   });
 });

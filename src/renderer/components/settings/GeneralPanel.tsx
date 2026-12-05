@@ -25,6 +25,8 @@ import {
   WorkspaceNumber,
 } from '@renderer/components/settings/primitives';
 import { ACTIVITY_LOG_COPY, ACTIVITY_LOG_SETTING, ACTIVITY_LOG_TESTIDS } from '@renderer/activity-log-contract';
+import { AGENT_CHAT_COPY, AGENT_CHAT_SETTING, AGENT_CHAT_TESTIDS } from '@renderer/agent-chat-contract';
+import { resolveAgentChat } from '@shared/agent-chat';
 import { PaletteCards } from '@renderer/components/settings/PaletteCards';
 import { ModeControl } from '@renderer/components/settings/ModeControl';
 import { TerminalEngineControl } from './TerminalEngineControl';
@@ -59,20 +61,7 @@ export function GeneralPanel({
         <TerminalPaddingControl axis="horizontal" />
         <TerminalPaddingControl axis="vertical" />
       </SettingsSection>
-      <WorkspaceSection
-        cap={board.cap}
-        scanDepth={board.scanDepth}
-        maxWatched={board.maxWatched}
-        showStatusBar={board.showStatusBar}
-        onShowStatusBar={(v) => board.update('show_status_bar', v)}
-        showPorts={board.showPorts}
-        onShowPorts={(v) => board.update('show_status_bar_ports', v)}
-        activityLog={board.activityLog}
-        onActivityLog={(v) => board.update(ACTIVITY_LOG_SETTING, v)}
-        onCap={(v) => board.update('keep_alive_cap', v)}
-        onScanDepth={(v) => board.update('scan_depth', v)}
-        onMaxWatched={(v) => board.update('max_watched_paths', v)}
-      />
+      <WorkspaceSection board={board} />
       <NotificationsSection
         needsInput={board.notifyNeedsInput}
         finished={board.notifyFinished}
@@ -103,6 +92,7 @@ interface BoardValues {
   readonly showStatusBar: boolean;
   readonly showPorts: boolean;
   readonly activityLog: boolean;
+  readonly agentChat: boolean;
 }
 
 const INITIAL: BoardValues = {
@@ -115,6 +105,7 @@ const INITIAL: BoardValues = {
   showStatusBar: true,
   showPorts: true,
   activityLog: true,
+  agentChat: true,
 };
 
 const FIELD: Readonly<Record<BoardKey, keyof BoardValues>> = {
@@ -128,9 +119,9 @@ const FIELD: Readonly<Record<BoardKey, keyof BoardValues>> = {
   activity_log_enabled: 'activityLog',
 };
 
-/** Loads the General board's nine settings keys in one batch. */
+/** Loads the General board's ten settings keys in one batch. */
 export async function loadBoard(): Promise<BoardValues> {
-  const [c, d, w, o, ni, nf, sp, sb, al] = await Promise.all([
+  const [c, d, w, o, ni, nf, sp, sb, al, ac] = await Promise.all([
     api.invoke('settings:get', { key: 'keep_alive_cap' }),
     api.invoke('settings:get', { key: 'scan_depth' }),
     api.invoke('settings:get', { key: 'max_watched_paths' }),
@@ -140,6 +131,7 @@ export async function loadBoard(): Promise<BoardValues> {
     api.invoke('settings:get', { key: 'show_status_bar_ports' }),
     api.invoke('settings:get', { key: 'show_status_bar' }),
     api.invoke('settings:get', { key: ACTIVITY_LOG_SETTING }),
+    api.invoke('settings:get', { key: AGENT_CHAT_SETTING }),
   ]);
   return {
     cap: c.value as number,
@@ -151,10 +143,11 @@ export async function loadBoard(): Promise<BoardValues> {
     showPorts: (sp.value as boolean) ?? true,
     showStatusBar: (sb.value as boolean) ?? true,
     activityLog: al.value !== false,
+    agentChat: resolveAgentChat(ac.value, null),
   };
 }
 
-/** Board settings state: loads the nine keys once, `update` sets a value locally and saves it, `applyOpacity` clamps to 30..100 and applies window opacity. The Frosted glass group owns its own four settings through `useFrostedGlassSettings`. */
+/** Board settings state: loads the ten keys once, `update` sets a value locally and saves it, `saveAgentChat` saves first and resolves true only when the stored value changed and rejects when the write fails, `applyOpacity` clamps to 30..100 and applies window opacity. The Frosted glass group owns its own four settings through `useFrostedGlassSettings`. */
 export function useBoardSettings() {
   const [values, setValues] = useState<BoardValues>(INITIAL);
 
@@ -165,14 +158,23 @@ export function useBoardSettings() {
     void api.invoke('settings:set', { key, value });
   }
 
+  async function saveAgentChat(on: boolean): Promise<boolean> {
+    if (on === values.agentChat) return false;
+    await api.invoke('settings:set', { key: AGENT_CHAT_SETTING, value: on });
+    setValues((prev) => ({ ...prev, agentChat: on }));
+    return true;
+  }
+
   async function applyOpacity(v: number): Promise<void> {
     const clamped = Math.max(30, Math.min(100, Math.round(v)));
     setValues((prev) => ({ ...prev, opacity: clamped }));
     await api.invoke('app:set-window-opacity', { percent: clamped });
   }
 
-  return { ...values, update, applyOpacity };
+  return { ...values, update, saveAgentChat, applyOpacity };
 }
+
+export type BoardSettings = ReturnType<typeof useBoardSettings>;
 
 export interface AppearanceSectionProps {
   readonly theme: { readonly mode: ThemeMode; readonly palette: ThemePalette; readonly effective: 'light' | 'dark' };
@@ -214,33 +216,7 @@ export function AppearanceSection({ theme, opacity, onMode, onPalette, onOpacity
   );
 }
 
-function WorkspaceSection({
-  cap,
-  scanDepth,
-  maxWatched,
-  showStatusBar,
-  onShowStatusBar,
-  showPorts,
-  onShowPorts,
-  activityLog,
-  onActivityLog,
-  onCap,
-  onScanDepth,
-  onMaxWatched,
-}: {
-  readonly cap: number | null;
-  readonly scanDepth: number | null;
-  readonly maxWatched: number | null;
-  readonly showStatusBar: boolean;
-  readonly onShowStatusBar: (on: boolean) => void;
-  readonly showPorts: boolean;
-  readonly onShowPorts: (on: boolean) => void;
-  readonly activityLog: boolean;
-  readonly onActivityLog: (on: boolean) => void;
-  readonly onCap: (v: number) => void;
-  readonly onScanDepth: (v: number) => void;
-  readonly onMaxWatched: (v: number) => void;
-}) {
+function WorkspaceSection({ board }: { readonly board: BoardSettings }) {
   const id = useId();
   return (
     <SettingsSection title="Workspace">
@@ -248,36 +224,62 @@ function WorkspaceSection({
         label="Show the status bar"
         ariaLabel="Show the status bar"
         testId="show-status-bar-toggle"
-        checked={showStatusBar}
-        onChange={onShowStatusBar}
+        checked={board.showStatusBar}
+        onChange={(v) => board.update('show_status_bar', v)}
       />
       <Switch
         label="Show ports in the status bar"
         ariaLabel="Show ports in the status bar"
         testId="show-status-bar-ports-toggle"
-        checked={showPorts}
-        onChange={onShowPorts}
+        checked={board.showPorts}
+        onChange={(v) => board.update('show_status_bar_ports', v)}
       />
       <div className="flex flex-col gap-1">
         <Switch
           label={ACTIVITY_LOG_COPY.label}
           ariaLabel={ACTIVITY_LOG_COPY.ariaLabel}
           testId={ACTIVITY_LOG_TESTIDS.toggle}
-          checked={activityLog}
-          onChange={onActivityLog}
+          checked={board.activityLog}
+          onChange={(v) => board.update(ACTIVITY_LOG_SETTING, v)}
         />
         <span className="text-xs text-[--text-muted]">{ACTIVITY_LOG_COPY.hint}</span>
       </div>
+      <AgentChatSwitch checked={board.agentChat} onSave={board.saveAgentChat} />
       <SettingRow label="Keep-alive cap" hint="Shells kept running at once; the oldest is closed first." htmlFor={`${id}-cap`}>
-        <WorkspaceNumber id={`${id}-cap`} value={cap} min={1} max={20} onChange={onCap} />
+        <WorkspaceNumber id={`${id}-cap`} value={board.cap} min={1} max={20} onChange={(v) => board.update('keep_alive_cap', v)} />
       </SettingRow>
       <SettingRow label="Root scan depth" hint="Folder levels below a root that count as projects." htmlFor={`${id}-depth`}>
-        <WorkspaceNumber id={`${id}-depth`} value={scanDepth} min={1} max={4} onChange={onScanDepth} />
+        <WorkspaceNumber id={`${id}-depth`} value={board.scanDepth} min={1} max={4} onChange={(v) => board.update('scan_depth', v)} />
       </SettingRow>
       <SettingRow label="Max watched paths" hint="File-watcher limit across all roots." htmlFor={`${id}-watch`}>
-        <WorkspaceNumber id={`${id}-watch`} value={maxWatched} min={50} max={5000} step={50} onChange={onMaxWatched} />
+        <WorkspaceNumber id={`${id}-watch`} value={board.maxWatched} min={50} max={5000} step={50} onChange={(v) => board.update('max_watched_paths', v)} />
       </SettingRow>
     </SettingsSection>
+  );
+}
+
+/** The IDE-wide Agent chat switch with its hint. Shows the restart notice once a save has changed the value (kept until unmount) and a save error, cleared by the next successful save, while the switch keeps its previous value. */
+function AgentChatSwitch({ checked, onSave }: { readonly checked: boolean; readonly onSave: (on: boolean) => Promise<boolean> }) {
+  const [notice, setNotice] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const save = (on: boolean): void => {
+    onSave(on).then((changed) => { setFailed(false); if (changed) setNotice(true); }, () => setFailed(true));
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <Switch
+        label={AGENT_CHAT_COPY.ideLabel}
+        ariaLabel={AGENT_CHAT_COPY.ideAriaLabel}
+        testId={AGENT_CHAT_TESTIDS.ideToggle}
+        checked={checked}
+        onChange={save}
+      />
+      <span className="text-xs text-[--text-muted]">{AGENT_CHAT_COPY.ideHint}</span>
+      <div role="status" aria-live="polite">
+        {notice && <p className="text-xs text-[--text-muted]" data-testid={AGENT_CHAT_TESTIDS.ideNotice}>{AGENT_CHAT_COPY.notice}</p>}
+      </div>
+      {failed && <p role="alert" className="text-xs text-[--hue-orange-text]" data-testid={AGENT_CHAT_TESTIDS.ideError}>{AGENT_CHAT_COPY.saveFailed}</p>}
+    </div>
   );
 }
 

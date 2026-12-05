@@ -5,6 +5,7 @@ import type { AgentShellStateEntry } from './agent-state';
 import type { FontFamilyPreference, FontSettingKey } from './font-settings';
 import type { TerminalFontWeight } from './terminal-font-weight';
 import type { ProjectDefaultAgentRequest, ScopedCliProfile } from './project-default-agent';
+import type { SetProjectAgentChatRequest } from './agent-chat';
 import type { AppFileDragPayload, ClipboardImageResult, ResolveAppFileResult, StageFileRequest, StageResult } from './terminal-drop-contract';
 import type { TasksDiscovery } from './tasks-contract';
 import type { UsageSnapshot } from './usage-contract';
@@ -105,6 +106,8 @@ export interface IpcContract extends MetaprojectIpc {
    * falls back to the configured global first/subsequent launch command.
    */
   'shells:set-default-cli':     { request: ProjectDefaultAgentRequest; response: { project: Project } };
+  /** Save a project's agent chat choice ('on' | 'off' | null = Use IDE setting). Emits projects:changed. */
+  'projects:set-agent-chat':    { request: SetProjectAgentChatRequest; response: { project: Project } };
   'shells:kill':        { request: { projectId: number; shellIndex: number };   response: { ok: true } };
   /** One live local shell-zero generation and its recognized agent status; unavailable status rejects. */
   'shells:inspect-primary': { request: { projectId: number }; response: PrimarySessionInspection };

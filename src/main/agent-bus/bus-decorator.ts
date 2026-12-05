@@ -3,7 +3,8 @@
  * `METAIDE_BUS_TOKEN`, `METAIDE_BUS_ROOT` and (when the handle has one) `METAIDE_BUS_SKIP_FILE`.
  * A Claude, Codex or opencode argv then gets `optionsFor(agent)` right after argv[0] (opencode also
  * `--standalone` per `opencodeArgv`); any other launch goes to the shell rewriter when shell
- * integration is on. While the bus is down, or if issuing fails, the launch is returned untouched.
+ * integration is on. While the bus is down, if issuing fails, or while agent chat is off for the
+ * project (`chatEnabled`, read per spawn), the launch is returned untouched.
  * A user-set `OPENCODE_CONFIG` (inherited or launch env) leaves opencode's options out and is logged.
  * On Windows, options containing whitespace are left out for a launch that goes through
  * `cmd.exe /c`, which would split them and stop the agent from starting. Synchronous, no fs calls;
@@ -30,6 +31,8 @@ export interface BusDecoratorDeps {
   inheritedEnv?: () => Readonly<Record<string, string | undefined>>;
   /** True when argv spawns through `cmd.exe /c` (default `goesThroughCmdShim`). */
   goesThroughCmd?: (argv: string[]) => boolean;
+  /** Agent chat policy for the project; false → the launch is returned undecorated. Default: always on. */
+  chatEnabled?: (projectId: number) => boolean;
 }
 
 interface Resolved {
@@ -82,7 +85,10 @@ export function createBusDecorator(deps: BusDecoratorDeps): SpawnDecorator {
     return deps.rewriteShell(withEnv, { paths: bus.handle.paths, baseUrl: bus.baseUrl, platform, enabled: true });
   };
 
+  const chatEnabled = deps.chatEnabled ?? (() => true);
+
   return (projectId, shellIndex, launch) => {
+    if (!chatEnabled(projectId)) return launch;
     const handle = deps.handle();
     const baseUrl = handle?.baseUrl() ?? null;
     if (handle === null || baseUrl === null) return launch;

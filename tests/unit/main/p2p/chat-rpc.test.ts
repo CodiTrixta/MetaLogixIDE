@@ -54,7 +54,7 @@ function setup() {
   const chat = createChatService({ projects, deviceId: 'host-dev', broadcast: () => {} });
   wireHub(server, {
     remoteDeviceId: 'remote-dev',
-    services: { projects, ptyManager: pty, chat } as never,
+    services: { projects, ptyManager: pty, chat, agentChat: { isEnabled: () => true } } as never,
     auditLogPath: join(dir, 'audit.log'),
   });
   return { client, server, chat };

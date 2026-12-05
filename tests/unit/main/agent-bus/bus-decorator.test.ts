@@ -315,3 +315,50 @@ describe('performance', () => {
     expect(best).toBeLessThan(5);
   });
 });
+
+describe('agent chat off for the project — launch untouched (AC20, AC23, AC24)', () => {
+  const launches: Array<[string, string[], Record<string, string>]> = [
+    ['claude', ['claude', '--resume'], { FOO: 'bar' }],
+    ['codex', ['codex'], { FOO: 'bar' }],
+    ['opencode', ['opencode'], { FOO: 'bar' }],
+    ['zsh', ['zsh', '-l'], { FOO: 'bar' }],
+    ['bash', ['bash', '-l'], { FOO: 'bar' }],
+  ];
+
+  it.each(launches)('%s: same object, no token, no options, no shell rewrite', (_name, argv, env) => {
+    const { decorate, bus, rewriteShell } = setup({ chatEnabled: () => false });
+    const launch = launchOf(argv, env);
+    const out = decorate(3, 0, launch);
+    expect(out).toBe(launch);
+    expect(out).toStrictEqual(launchOf(argv, env));
+    expect(bus!.calls).toEqual([]);
+    expect(rewriteShell).not.toHaveBeenCalled();
+  });
+
+  it('asks the policy for the spawning project', () => {
+    const chatEnabled = vi.fn(() => false);
+    const { decorate } = setup({ chatEnabled });
+    decorate(9, 2, launchOf(['claude']));
+    expect(chatEnabled).toHaveBeenCalledWith(9);
+  });
+
+  it('decorates the next spawn once the project is turned back on (AC23)', () => {
+    let enabled = false;
+    const { decorate, bus } = setup({ chatEnabled: () => enabled });
+    const off = decorate(3, 0, launchOf(['claude']));
+    expect(off.env).not.toHaveProperty('METAIDE_BUS_TOKEN');
+    enabled = true;
+    const on = decorate(3, 1, launchOf(['claude']));
+    expect(on.env).toHaveProperty('METAIDE_BUS_TOKEN', 'TOKEN-SECRET-1');
+    expect(on.argv).toContain(PLUGIN);
+    expect(bus!.calls).toEqual(['issue 3:1', 'skip 3:1']);
+  });
+
+  it('another project is decorated while this one is off (AC24)', () => {
+    const { decorate, bus } = setup({ chatEnabled: (id) => id !== 3 });
+    expect(decorate(3, 0, launchOf(['codex'])).env).not.toHaveProperty('METAIDE_BUS_URL');
+    const other = decorate(4, 0, launchOf(['codex']));
+    expect(other.env).toHaveProperty('METAIDE_BUS_URL', BASE);
+    expect(bus!.calls).toEqual(['issue 4:0', 'skip 4:0']);
+  });
+});

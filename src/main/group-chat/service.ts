@@ -10,6 +10,7 @@
  *   nothing new starts; the next start finds those groups running and marks them stopped.
  */
 import { randomUUID } from 'node:crypto';
+import { AGENT_CHAT_OFF_REASON, GROUP_STOP_REASON, GROUP_STOP_WHO } from '@shared/agent-chat';
 import { ENGINE_LABEL, type EngineStatus, type GroupView, type HeadlessEngine, type MemberInfo, type TurnPhase } from '@shared/group-chat';
 import type { MemberRecord, StoredGroup } from '@main/repos/groups-repo';
 import { createGroups, type Delivery, type Group, type Groups } from './groups';
@@ -39,6 +40,8 @@ export interface GroupChatDeps {
   /** Live shells in the project that are running Claude. */
   liveClaudeShells: (projectId: number) => Array<Shell & { title: string }>;
   onChange: (projectId: number) => void;
+  /** Whether agent chat is on for the project; `create` and `say` refuse when it is off. Defaults to always on. */
+  isEnabled?: (projectId: number) => boolean;
   /** Which headless engines can run right now (for the Add-member picker). */
   engines?: () => Promise<Record<HeadlessEngine, EngineStatus>>;
   turnMs?: number;
@@ -108,6 +111,7 @@ export class GroupChatService {
   // ---------- changes ----------
 
   create(projectId: number, o: { name?: string; claudeShell?: Shell }): GroupView {
+    this.requireEnabled(projectId);
     const g = this.groups.create({ projectId, projectName: this.deps.projectName(projectId), name: o.name });
     this.records.set(g.id, {});
     if (o.claudeShell) {
@@ -171,6 +175,7 @@ export class GroupChatService {
 
   say(id: string, text: string): GroupView {
     const g = this.must(id);
+    this.requireEnabled(g.projectId);
     if (!String(text ?? '').trim()) throw new Error('the message is empty');
     if (!g.members.length) throw new Error('add a member first');
     this.enqueue(id, this.groups.say(id, text));
@@ -178,11 +183,14 @@ export class GroupChatService {
   }
 
   stop(id: string): GroupView {
-    const g = this.must(id);
-    this.groups.stop(id);
-    this.dropQueued((it) => it.groupId === id);
-    this.stopRunning((it) => it.groupId === id, 'the group chat was stopped');
-    return this.changed(g);
+    return this.stopWith(id, undefined, 'the group chat was stopped');
+  }
+
+  /** Stops every running group of a project because agent chat was turned off for it; other projects are untouched. */
+  stopForProject(projectId: number): void {
+    for (const g of this.groups.view()) {
+      if (g.projectId === projectId && g.status === 'running') this.stopWith(g.id, GROUP_STOP_WHO, GROUP_STOP_REASON);
+    }
   }
 
   remove(id: string): void {
@@ -269,6 +277,18 @@ export class GroupChatService {
 
   private stillWanted(item: QueueItem): boolean {
     return this.groups.waitingOn(item.member).some((w) => w.id === item.groupId && w.round === item.round);
+  }
+
+  private stopWith(id: string, who: string | undefined, reason: string): GroupView {
+    const g = this.must(id);
+    this.groups.stop(id, who);
+    this.dropQueued((it) => it.groupId === id);
+    this.stopRunning((it) => it.groupId === id, reason);
+    return this.changed(g);
+  }
+
+  private requireEnabled(projectId: number): void {
+    if (!(this.deps.isEnabled?.(projectId) ?? true)) throw new Error(AGENT_CHAT_OFF_REASON);
   }
 
   private dropQueued(match: (it: QueueItem) => boolean): void {

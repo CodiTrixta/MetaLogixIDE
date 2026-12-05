@@ -15,6 +15,7 @@ import { ClaudeHookReceiver } from './claude-hooks/receiver';
 import { ClaudeHookRuntime } from './claude-hooks/runtime';
 import { createLaunchDecorator } from './claude-hooks/launch-decorator';
 import { createBusDecorator } from './agent-bus/bus-decorator';
+import { createAgentChatPolicy, type AgentChatPolicy } from './agent-chat/policy';
 import { rewriteShellLaunch } from './agent-bus/shell-integration/shell-launch';
 import { ViewedShells } from './notifications/viewed-shells';
 import { RemoteViewing } from './notifications/fleet-notices';
@@ -73,13 +74,15 @@ export interface Services {
   p2p?: P2PServices;
   /** Agent chat bus; attached once broadcast is available (post-window setup). */
   chat?: ChatService;
+  /** Whether agent chat runs for a project (IDE switch + project choice, read live). */
+  agentChat: AgentChatPolicy;
   /** Live roster snapshot for `chat:roster` IPC — set alongside `chat`. */
   chatRoster?: () => import('./chat/roster').RosterRow[];
   /** Canonical self device name (the one `buildRoster` tags local rows with). */
   selfDevice?: string;
-  /** Tails `.metaide/chat-outbox.jsonl` in every project and routes new lines through `chat.append`. */
+  /** Tails `.metaide/chat-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts) and routes new lines through `chat.append`. */
   chatOutbox?: import('./chat/outbox-watcher').OutboxWatcher;
-  /** Tails `.metaide/intent-outbox.jsonl` in every project; drives the
+  /** Tails `.metaide/intent-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts); drives the
    *  "what each agent is doing" badge in the renderer. */
   intent?: import('./chat/intent-watcher').IntentWatcher;
   feedback?: import('./feedback/outbox-watcher').FeedbackWatcher;
@@ -147,8 +150,10 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
   });
   // The agent bus starts after services exist; its handle is read late from `services.agentBus`.
   let busHandle: () => import('./agent-bus/contract').AgentBusHandle | null = () => null;
+  const agentChat = createAgentChatPolicy({ settings, projects });
   const busDecorator = createBusDecorator({
     handle: () => busHandle(),
+    chatEnabled: (projectId) => agentChat.isEnabled(projectId),
     shellIntegrationEnabled: () => settings.get('agent_bus_shell_integration'),
     rewriteShell: rewriteShellLaunch,
   });
@@ -176,7 +181,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     noticeRouter: new NoticeRouter({ localIdleMs: () => activity.idleMs(Date.now()), now: () => Date.now() }),
     dropStaging, clipboardImage: createClipboardImage(), listMise: listMiseTasks, keepAwake: null,
     homeDir: home, migrationsDir,
-    credentialStore: null,
+    credentialStore: null, agentChat,
   };
   busHandle = () => services.agentBus ?? null;
   return services;

@@ -142,8 +142,8 @@ describe('GeneralPanel — FrostedGlassGroup rendered inside Appearance, mac and
   });
 });
 
-describe('loadBoard — nine keys, no frost_terminal (AC34 renderer half)', () => {
-  it('reads exactly the nine General board keys', async () => {
+describe('loadBoard — ten keys, no frost_terminal (AC34 renderer half)', () => {
+  it('reads exactly the ten General board keys', async () => {
     const { api } = await import('@renderer/api');
     const seen: string[] = [];
     vi.mocked(api.invoke).mockImplementation(async (_channel: string, req: unknown) => {
@@ -161,6 +161,7 @@ describe('loadBoard — nine keys, no frost_terminal (AC34 renderer half)', () =
       'show_status_bar_ports',
       'show_status_bar',
       'activity_log_enabled',
+      'agent_chat_enabled',
     ]);
     expect(seen).not.toContain('frost_terminal');
   });
@@ -262,5 +263,43 @@ describe('useBoardSettings — activity_log_enabled (AC2)', () => {
     vi.mocked(api.invoke).mockImplementation((async (_ch: string, req: { key?: string }) =>
       ({ value: req?.key === 'activity_log_enabled' ? false : null })) as never);
     expect(await loadBoard()).toMatchObject({ activityLog: false });
+  });
+});
+
+describe('GeneralPanel — agent chat switch (AC1, AC3)', () => {
+  const workspace = () => (renderToStaticMarkup(
+    <FrostPlatformContext.Provider value={null}>
+      <GeneralPanel fontDiscovery={{ status: 'idle' }} onLoadInstalledFonts={async () => undefined} />
+    </FrostPlatformContext.Provider>,
+  ).match(/<section\b.*?<\/section>/g) ?? []).find((x) => />Workspace<\/h2>/.test(x)) ?? '';
+
+  it('puts a switch named "Agent chat" with the exact hint in Workspace, right after the activity log row', () => {
+    const w = workspace();
+    expect(w).toContain('data-testid="agent-chat-toggle"');
+    expect(w).toContain('aria-label="Agent chat"');
+    expect(w).toContain('Turns off the agents dock, chat messages in agent shells, and metaIDE tools for agents. A project can override this in its own settings.');
+    const at = w.indexOf('data-testid="agent-chat-toggle"');
+    expect(at).toBeGreaterThan(w.indexOf('data-testid="activity-log-toggle"'));
+    expect(at).toBeLessThan(w.indexOf('Keep-alive cap'));
+  });
+
+  it('is checked until settings load, and shows no notice', () => {
+    const w = workspace();
+    expect(w.match(/<input[^>]*data-testid="agent-chat-toggle"[^>]*>/)?.[0] ?? '').toContain('checked=""');
+    expect(w).not.toContain('agent-chat-notice');
+  });
+
+  it.each([null, undefined, 0, '', 'no'])('loadBoard reads stored %j as on (AC3)', async (stored) => {
+    const { api } = await import('@renderer/api');
+    vi.mocked(api.invoke).mockImplementation((async (_ch: string, req: { key?: string }) =>
+      ({ value: req?.key === 'agent_chat_enabled' ? stored : null })) as never);
+    expect(await loadBoard()).toMatchObject({ agentChat: true });
+  });
+
+  it('loadBoard reads a stored false as off', async () => {
+    const { api } = await import('@renderer/api');
+    vi.mocked(api.invoke).mockImplementation((async (_ch: string, req: { key?: string }) =>
+      ({ value: req?.key === 'agent_chat_enabled' ? false : null })) as never);
+    expect(await loadBoard()).toMatchObject({ agentChat: false });
   });
 });

@@ -13,6 +13,8 @@ import { isChromeFrostLevel, isTerminalFrostMode, isTerminalFrostOpacity, isVibr
 import { profileLaunchArgv, resolveLaunch } from '@main/domain/launch';
 import { harnessOf, type AgentHarness } from '@shared/agent-harness';
 import { parseProjectDefaultAgent, setProjectDefaultAgent } from '@main/domain/project-default-agent';
+import { setProjectAgentChat } from '@main/domain/project-agent-chat';
+import { AGENT_CHAT_OFF_REASON } from '@shared/agent-chat';
 import { resolveSpawnEnv } from '@main/domain/spawn-env';
 import { parseProjectEnv, parseAppEnv } from '@shared/project-env';
 import type { Project, ProjectConfig, SettingsMap } from '@shared/types';
@@ -749,6 +751,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     s.projects.updateConfig(projectId, { cliProfiles: remaining });
     return { ok: true } as const;
   },
+  'projects:set-agent-chat': async (s, request) => setProjectAgentChat(s, request),
   'shells:set-default-cli': async (s, request) => {
     const parsed = parseProjectDefaultAgent(request);
     if (!parsed.ok) throw new Error(parsed.error);
@@ -1704,6 +1707,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
 
   'chat:append': async (s, req) => {
     if (!s.chat) throw new Error('chat service not ready');
+    if (!s.agentChat.isEnabled(req.projectId)) throw new Error(AGENT_CHAT_OFF_REASON);
     return s.chat.append(req);
   },
   'chat:list': async (s, req) => {
@@ -1780,6 +1784,7 @@ export const CHANNEL_EMITS: Partial<Record<IpcChannelName, IpcEventName[]>> = {
   'shells:launch-cli':   ['alive-shells:changed', 'projects:changed'],
   'shells:cli-profiles-remove': ['projects:changed'],
   'shells:set-default-cli': ['projects:changed'],
+  'projects:set-agent-chat': ['projects:changed'],
   'projects:update-config': ['projects:changed'],
   'shells:kill':    ['alive-shells:changed'],
   'shells:stop-primary': ['alive-shells:changed'],

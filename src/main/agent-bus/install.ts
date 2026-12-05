@@ -2,7 +2,7 @@
  * Composition root for the agent bus. Writes the private bus files, builds the identity registry, the four
  * tools over the existing chat / intent / feedback services, the MCP handler (once) and the loopback HTTP
  * gate, then binds identities to PTY spawn/exit generations and feeds the agent-status tracker into the
- * connect watcher. Any start-up failure, or `METAIDE_AGENT_BUS_FAIL=1`, is logged and yields null, so the
+ * connect watcher. Every tool call is checked against `services.agentChat` first. Any start-up failure, or `METAIDE_AGENT_BUS_FAIL=1`, is logged and yields null, so the
  * spawn decorator injects nothing, shells start normally and the outbox watchers keep working.
  */
 import { readFileSync, rmSync } from 'node:fs';
@@ -85,6 +85,7 @@ function buildHandler(
     instructions: BUS_INSTRUCTIONS,
     version: runtime().appVersion,
     maxBodyBytes: DEFAULT_BUS_LIMITS.maxBodyBytes,
+    isChatEnabled: (projectId) => services.agentChat.isEnabled(projectId),
   });
 }
 

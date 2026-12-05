@@ -361,6 +361,44 @@ When the setting is off, metaIDE starts zsh and bash without its startup
 files. Agents that a launch setting starts still get the tools. Agents that
 you type by hand do not.
 
+## Turn agent chat off
+
+Agent chat can be turned off for the whole IDE and for each project. Agent
+chat is the agents dock, chat typed into agent shells, the outbox files, the
+four tools and group-chat rounds.
+
+- **IDE setting.** Settings > General > Workspace has an "Agent chat"
+  switch. It is on by default and stored per machine as
+  `agent_chat_enabled`.
+- **Project setting.** A project's settings tab has an "Agent chat" choice:
+  "Use IDE setting (On/Off)", "On" or "Off". The default is Use IDE setting.
+  On and Off override the IDE setting in both directions.
+
+A change applies without a restart. In a project where agent chat is off:
+
+1. The agents dock, its ActivityBar button and its two shortcuts are hidden
+   or do nothing.
+2. metaIDE does not type chat messages into the project's shells, and the
+   chat composer refuses new messages.
+3. metaIDE does not read the three outbox files, and agent chat does not
+   create them.
+4. New shells start without the `METAIDE_BUS_*` variables, the agent
+   options and the shell integration.
+5. A tool call from a shell that already holds a token returns
+   `refused: agent chat is off for this project`.
+6. New group-chat rounds are refused. A running round is stopped, and its
+   log ends with "Stopped by agent chat being turned off".
+7. The host refuses `chat.append` from a paired machine with `forbidden`
+   and returns no entries for `chat.sync_since`.
+
+Agents that are already running keep their tool list. A shell that was
+opened while agent chat was off gets the tools only after you open a new
+shell. The story narrator, the team chat, the Send feedback dialog and the
+old-block offer are not affected. Chat history is never deleted.
+
+When agent chat is turned on again, metaIDE watches the outbox files from
+their current end. Lines written while it was off are not read.
+
 ## Platforms and shells
 
 | Case | Tools |

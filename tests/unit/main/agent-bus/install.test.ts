@@ -49,6 +49,7 @@ function fakeServices() {
       list: vi.fn(() => [{ projectId: 7, shellIndex: 1, launchArgv: ['/bin/zsh', '-l'] }]),
     },
     chatOutbox: { stop: vi.fn() },
+    agentChat: { isEnabled: vi.fn<(projectId: number) => boolean>(() => true) },
   };
   return { services, asServices: services as unknown as Services, trackerListeners, unsubscribe };
 }
@@ -492,5 +493,30 @@ describe('production defaults (gate M1)', () => {
     await expect(started.stop()).resolves.toBeUndefined();
     expect(close).toHaveBeenCalledTimes(1);
     expect(f.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('agent chat policy reaches every tool call (AC20b, AC21, AC22)', () => {
+  it('a token issued while enabled is refused after disable, without touching chat or intent, and works again after enable', async () => {
+    const f = fakeServices();
+    handle = await installAgentBus(f.asServices, { ...fileOps(), env: {} });
+    const { token } = handle!.issue(SHELL);
+    f.services.ptyManager.emit('spawn', { ...SHELL, pid: 1, generation: 'g', agent: 'claude' });
+    const url = `${handle!.baseUrl()}/claude`;
+    f.services.agentChat.isEnabled.mockReturnValue(false);
+    const send = await post(url, token, toolCall('send_chat', { to: [{ agent: 'human' }], body: 'hi' }), MODERN);
+    const status = await post(url, token, toolCall('set_status', { text: 'busy' }), MODERN);
+    for (const refused of [send, status]) {
+      expect(refused.json.result?.isError).toBe(true);
+      expect(refused.json.result?.content[0]?.text).toBe('refused: agent chat is off for this project');
+    }
+    expect(f.services.agentChat.isEnabled).toHaveBeenCalledWith(7);
+    expect(f.services.chat.append).not.toHaveBeenCalled();
+    expect(f.services.intent.set).not.toHaveBeenCalled();
+    expect(f.services.intent.addProject).not.toHaveBeenCalled();
+    f.services.agentChat.isEnabled.mockReturnValue(true);
+    const again = await post(url, token, toolCall('send_chat', { to: [{ agent: 'human' }], body: 'hi' }), MODERN);
+    expect(again.json.result?.content[0]?.text).toBe('sent (id e1)');
+    expect(f.services.chat.append).toHaveBeenCalledTimes(1);
   });
 });

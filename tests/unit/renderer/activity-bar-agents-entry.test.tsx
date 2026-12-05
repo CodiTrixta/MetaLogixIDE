@@ -75,4 +75,30 @@ describe('ActivityBar: Agents entry', () => {
     );
     expect(screen.getByTestId('ab-agents').textContent).not.toContain('3');
   });
+
+  it('agentsHidden removes the Agents button and leaves the other entries (AC11)', () => {
+    render(
+      <ActivityBar
+        active="projects"
+        agentsHidden
+        agentsUnread={2}
+        onSelect={() => {}}
+        onToggleSidebar={() => {}}
+        sidebarOpen={true}
+      />,
+    );
+    expect(screen.queryByTestId('ab-agents')).toBeNull();
+    for (const id of ['ab-projects', 'ab-chat', 'ab-git', 'ab-tasks', 'ab-fleet']) {
+      expect(screen.getByTestId(id)).not.toBeNull();
+    }
+  });
+
+  it('shows the Agents button when agentsHidden is false or absent (AC13)', () => {
+    const { rerender } = render(
+      <ActivityBar active="projects" agentsHidden={false} onSelect={() => {}} onToggleSidebar={() => {}} sidebarOpen={true} />,
+    );
+    expect(screen.getByTestId('ab-agents')).not.toBeNull();
+    rerender(<ActivityBar active="projects" onSelect={() => {}} onToggleSidebar={() => {}} sidebarOpen={true} />);
+    expect(screen.getByTestId('ab-agents')).not.toBeNull();
+  });
 });

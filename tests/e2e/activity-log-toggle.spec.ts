@@ -246,6 +246,9 @@ test.describe('activity log on/off setting', () => {
     try {
       ide = await launchIde(world.home, world.root, true);
       const { app, win } = ide;
+      // Agent chat creates .metaide/ for watched projects (D6, runtime roots:add); turn it off and clear proja's folder so the absence check below isolates the activity log.
+      await win.evaluate(async () => { await (window as unknown as { api: Api }).api.invoke('settings:set', { key: 'agent_chat_enabled', value: false }); });
+      rmSync(join(world.root, 'proja', '.metaide'), { recursive: true, force: true });
       await installNotificationSpy(app);
       await openProject(win, 'proja');
       const idA = await projectId(win, 'proja');

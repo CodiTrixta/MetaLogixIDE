@@ -315,4 +315,83 @@ describe('GroupChatService', () => {
     expect(s.svc.list(1)).toHaveLength(1);
     expect(s.svc.list(2)).toEqual([]);
   });
+
+  describe('agent chat turned off for a project', () => {
+    const OFF = 'agent chat is off for this project';
+
+    it('create and say refuse with the off reason and start no turn', async () => {
+      const on = new Set([1]);
+      const s = setup({ isEnabled: (p) => on.has(p) });
+      const g = twoMembers(s);
+      on.delete(1);
+      expect(() => s.svc.create(1, {})).toThrow(OFF);
+      expect(() => s.svc.say(g.id, 'hi')).toThrow(OFF);
+      await s.flush();
+      expect(s.turns).toHaveLength(0);
+      expect(s.svc.list(1)).toHaveLength(1);
+    });
+
+    it('create and say work when the project is enabled and by default', () => {
+      const s = setup();
+      expect(() => twoMembers(s)).not.toThrow();
+      const t = setup({ isEnabled: () => true });
+      expect(() => t.svc.create(1, {})).not.toThrow();
+    });
+
+    it('stopForProject stops the round, fails in-flight turns with the reason and logs who', async () => {
+      const s = setup();
+      const g = twoMembers(s);
+      s.svc.say(g.id, 'go');
+      await s.flush();
+      s.svc.stopForProject(1);
+      await s.flush();
+      const v = s.svc.list(1)[0]!;
+      expect(v.status).toBe('stopped');
+      expect(s.turns).toHaveLength(2);
+      expect(s.turns.map((t) => t.stopped)).toEqual(Array(2).fill('agent chat was turned off for this project'));
+      expect(v.log.at(-1)).toMatchObject({ kind: 'end', text: 'Stopped by agent chat being turned off' });
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(s.turns).toHaveLength(2);
+    });
+
+    it('stopForProject leaves other projects running and notifies the stopped project', async () => {
+      const s = setup();
+      const a = twoMembers(s);
+      const b = s.svc.addHeadless(s.svc.create(2, {}).id, { engine: 'codex', name: 'Other', model: null });
+      s.svc.say(a.id, 'go');
+      s.svc.say(b.id, 'go');
+      await s.flush();
+      s.changes.length = 0;
+      s.svc.stopForProject(1);
+      expect(s.svc.list(1)[0]!.status).toBe('stopped');
+      expect(s.svc.list(2)[0]!.status).toBe('running');
+      expect(s.turns.filter((t) => t.stopped === null)).toHaveLength(1);
+      expect(s.changes).toContain(1);
+    });
+
+    it('stopForProject is a no-op with no running group', () => {
+      const s = setup();
+      const g = twoMembers(s);
+      s.changes.length = 0;
+      s.svc.stopForProject(1);
+      s.svc.stopForProject(99);
+      expect(s.svc.list(1)[0]!.log).toEqual(s.svc.list(1)[0]!.log.filter((e) => !/Stopped by/.test(e.text)));
+      expect(s.svc.list(1)[0]!.status).toBe(g.status);
+      expect(s.changes).toEqual([]);
+    });
+
+    it('a group stopped by the toggle stays stopped when the toggle flips back', async () => {
+      let enabled = true;
+      const s = setup({ isEnabled: () => enabled });
+      const g = twoMembers(s);
+      s.svc.say(g.id, 'go');
+      await s.flush();
+      enabled = false;
+      s.svc.stopForProject(1);
+      enabled = true;
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(s.svc.list(1)[0]!.status).toBe('stopped');
+      expect(s.turns).toHaveLength(2);
+    });
+  });
 });
