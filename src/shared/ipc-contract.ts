@@ -75,7 +75,9 @@ export interface IpcContract extends MetaprojectIpc {
   'projects:rename':        { request: { id: number; newName: string; killShells?: boolean }; response: { project: Project } };
 
   // shells
-  'shells:launch':      { request: { projectId: number; forceFirst?: boolean }; response: { shellIndex: number } };
+  // `reuseLive`: opening a project. If any of its shells is still alive, start nothing and return the
+  // lowest live index, so a Claude tab the user closed does not respawn when they come back.
+  'shells:launch':      { request: { projectId: number; forceFirst?: boolean; reuseLive?: boolean }; response: { shellIndex: number } };
   // Spawn a plain login shell (user's $SHELL, or /bin/zsh) at the project's
   // cwd. Auto-picks the next unused shellIndex. Used by the "New Terminal"
   // button and the ⌘T shortcut for ad-hoc shells alongside the Claude one.

@@ -108,6 +108,7 @@ import type { SheetContent } from './frosted-chrome-contract';
 import { WorkspaceHeaderSlotContext } from './components/WorkspaceHeaderSlot';
 import { RemoteShellCommandsContext, type RemoteShellCommands } from './components/RemoteShellCommands';
 import { REMOTE_PANE_TESTIDS } from './remote-pane-contract';
+import { liveShellToShow } from './live-shell-fallback';
 
 
 interface PopoutInfo {
@@ -519,10 +520,37 @@ function MainApp() {
     terminalFocus.requestFocus({ projectId: selected.id, shellIndex });
   }
 
-  const restoreClosedTerminal = useCallback((projectId: number, shellIndex: number) => {
-    if (shellIndex === 0 || selectedRef.current?.id !== projectId || activeShellIndexRef.current !== shellIndex) return;
-    setActiveShellIndexFor(projectId, 0);
+  // Live lookups for showLiveShell, which runs after awaits and must not read a stale render.
+  const rightShellIndexRef = useRef(rightShellIndex);
+  rightShellIndexRef.current = rightShellIndex;
+  const isPoppedRef = useRef(isPopped);
+  isPoppedRef.current = isPopped;
+  /**
+   * Points the project's Shell view at a live shell if the remembered tab is gone. Reads the
+   * alive list fresh from main, so a tab launched a moment ago (not yet in the hook's list) is kept.
+   */
+  const showLiveShell = useCallback(async (projectId: number) => {
+    let shells: { projectId: number; shellIndex: number }[];
+    try { ({ shells } = await api.invoke('shells:alive-list', undefined as never)); } catch { return; }
+    if (selectedRef.current?.id !== projectId) return;
+    const live = shells.filter((s) => s.projectId === projectId).map((s) => s.shellIndex);
+    const next = liveShellToShow(activeShellIndexRef.current, live,
+      (index) => index === rightShellIndexRef.current || isPoppedRef.current(projectId, index));
+    if (next !== null) setActiveShellIndexFor(projectId, next);
   }, [setActiveShellIndexFor]);
+
+  const restoreClosedTerminal = useCallback((projectId: number, shellIndex: number) => {
+    if (selectedRef.current?.id !== projectId || activeShellIndexRef.current !== shellIndex) return;
+    void showLiveShell(projectId);
+  }, [showLiveShell]);
+
+  // Opening a project whose remembered tab died while the user was elsewhere used to attach the
+  // view to that dead shell: a blank terminal stuck on "Starting Claude…". Checked on each project
+  // switch only, so a shell that exits while watched keeps its exit notice and Re-launch button.
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    if (selectedId !== null) void showLiveShell(selectedId);
+  }, [selectedId, showLiveShell]);
 
   const beginTerminalTabLaunch = useCallback((projectId: number, onLaunched?: ShellLaunched) => {
     const launch = ++tabLaunchRef.current;
@@ -697,7 +725,7 @@ function MainApp() {
         setRemotePane(null);
         setActiveView('projects');
         setSelected(project);
-        try { await api.invoke('shells:launch', { projectId: project.id }); } catch { /* fine */ }
+        try { await api.invoke('shells:launch', { projectId: project.id, reuseLive: true }); } catch { /* fine */ }
         if (selectionRequestRef.current !== requestId) return;
         setMainTab('files');
         if (relPath) requestAnimationFrame(() => {
@@ -869,7 +897,7 @@ function MainApp() {
       if (mainTabRef.current === 'shell') terminalFocus.requestProjectFocus(project.id);
       setSelected(project);
       selectedIt = true;
-      await api.invoke('shells:launch', { projectId: project.id });
+      await api.invoke('shells:launch', { projectId: project.id, reuseLive: true });
     } catch (e) {
       // Only surface the toast when the failure is for the current pick —
       // otherwise a stale evictee-failure would confuse the user.
