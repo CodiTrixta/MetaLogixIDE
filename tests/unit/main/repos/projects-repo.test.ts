@@ -29,6 +29,15 @@ describe('ProjectsRepo', () => {
     expect(projects.list()).toHaveLength(1);
   });
 
+  it('listAll returns every project of every root, hidden ones included, by id', () => {
+    const { projects, root } = fresh();
+    const a = projects.upsert(root.id, '/tmp/root/a', 'a');
+    const b = projects.upsert(root.id, '/tmp/root/b', 'b');
+    projects.setHidden(a.id, true);
+    projects.setPinned(b.id, true);
+    expect(projects.listAll().map((p) => [p.id, p.hidden])).toEqual([[a.id, true], [b.id, false]]);
+  });
+
   it('upsert is idempotent by path', () => {
     const { projects, root } = fresh();
     const p1 = projects.upsert(root.id, '/tmp/root/alpha', 'alpha');

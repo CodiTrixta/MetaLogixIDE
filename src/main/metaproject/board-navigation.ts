@@ -12,6 +12,17 @@ export interface GuestNavigation {
 
 type Reply = Pick<OnHeadersReceivedListenerDetails, 'url' | 'resourceType' | 'statusCode' | 'responseHeaders'>;
 
+/** Origin + path only (no query, hash or credentials), safe for logs. */
+function logUrl(raw: string): string {
+  const url = URL.parse(raw);
+  return url ? `${url.origin}${url.pathname}` : '(unparseable)';
+}
+
+/** Why the board failed, for diagnosing METAI-19. Never logs cookies, tokens or query strings. */
+function logBoardFailure(reason: MetaprojectFailure, detail: Record<string, unknown>): void {
+  console.warn('[metaproject:board] failed', { reason, ...detail });
+}
+
 function isAuthPath(path: string): boolean { return /^\/auth(?:\/|$)/.test(path); }
 
 function isProtected(path: string, topLevel: boolean): boolean {
@@ -29,7 +40,12 @@ function isExpiry(reply: Reply, origin: MetaprojectOrigin): boolean {
 /** Report only authoritative rejection of an explicitly protected route on the guest's origin. */
 export function guestReplyDecision(reply: Reply, origin: MetaprojectOrigin): MetaprojectFailure | null {
   const url = URL.parse(reply.url);
-  if (url?.origin !== origin) return 'protocol';
+  if (url?.origin !== origin) {
+    // The board's live updates (Socket.IO) upgrade to a WebSocket on the same host; the request
+    // guard already allows that ws(s) origin, so its 101 reply is expected, not a protocol error.
+    const sameHostSocket = url?.origin === origin.replace(/^http/, 'ws') && reply.resourceType === 'webSocket';
+    return sameHostSocket ? null : 'protocol';
+  }
   const topLevel = reply.resourceType === 'mainFrame';
   if (isProtected(url.pathname, topLevel) && isExpiry(reply, origin)) return 'expired';
   if (!topLevel) return null;
@@ -62,6 +78,7 @@ export function bindGuestNavigation(jar: Session, contents: WebContents, origin:
   bindPartitionGuard(jar, origin, onRequest);
   jar.webRequest.onHeadersReceived((reply, callback) => {
     const reason = reply.webContentsId === contents.id ? guestReplyDecision(reply, origin) : null;
+    if (reason) logBoardFailure(reason, { via: 'response', url: logUrl(reply.url), status: reply.statusCode, resourceType: reply.resourceType });
     if (reason === 'expired') state.outcome = reason;
     callback({ cancel: !!reason });
     if (reason === 'expired') {
@@ -78,7 +95,10 @@ export function bindGuestNavigation(jar: Session, contents: WebContents, origin:
     const url = URL.parse(event.url);
     if (url?.origin === origin && safeWebUrl(url) && !isAuthPath(url.pathname)) return;
     event.preventDefault();
-    if (event.isMainFrame && !state.outcome) fail('protocol');
+    if (event.isMainFrame && !state.outcome) {
+      logBoardFailure('protocol', { via: 'redirect', to: event.url ? logUrl(event.url) : null });
+      fail('protocol');
+    }
   });
   bindGuestInteraction({ contents, origin, state, events, fail, isExternal: () => navigable !== null });
   return () => { bindPartitionGuard(jar, origin); jar.webRequest.onHeadersReceived(null); };

@@ -51,37 +51,49 @@ describe('SidebarHeader', () => {
     expect(attr(firstTag(whole, 'label'), 'class')?.split(' ')).toEqual(expect.arrayContaining(['h-9', 'rounded-[10px]']));
   });
 
-  it('renders exactly one button: the 36x36 "+" with accessible name and test id', () => {
+  it('renders a 36x36 rescan button then the 36x36 "+" button, both with accessible names and test ids', () => {
     const buttons = tags(render(), 'button');
-    expect(buttons).toHaveLength(1);
-    const b = firstTag(render(), 'button');
-    expect(attr(b, 'aria-label')).toBe(SIDEBAR_COPY.addButtonLabel);
-    expect(attr(b, 'data-testid')).toBe(SIDEBAR_TESTIDS.addButton);
-    expect(attr(b, 'class')?.split(' ')).toEqual(expect.arrayContaining(['w-9', 'h-9', 'rounded-[10px]']));
+    expect(buttons).toHaveLength(2);
+    const [rescan, add] = buttons as [string, string];
+    expect(attr(rescan, 'aria-label')).toBe(SIDEBAR_COPY.rescanButtonLabel);
+    expect(attr(rescan, 'data-testid')).toBe(SIDEBAR_TESTIDS.rescanButton);
+    expect(attr(rescan, 'class')?.split(' ')).toEqual(expect.arrayContaining(['w-9', 'h-9', 'rounded-[10px]']));
+    expect(attr(add, 'aria-label')).toBe(SIDEBAR_COPY.addButtonLabel);
+    expect(attr(add, 'data-testid')).toBe(SIDEBAR_TESTIDS.addButton);
+    expect(attr(add, 'class')?.split(' ')).toEqual(expect.arrayContaining(['w-9', 'h-9', 'rounded-[10px]']));
   });
 
   it('announces the "+" as a closed menu button', () => {
-    const b = firstTag(render(), 'button');
-    expect(attr(b, 'aria-haspopup')).toBe('menu');
-    expect(attr(b, 'aria-expanded')).toBe('false');
-    expect(render()).not.toContain('data-testid="context-menu"');
-  });
-
-  it('has no legacy "+ Root", "+ Project" or rescan controls', () => {
     const html = render();
-    for (const gone of ['+ Root', '+ Project', 'sidebar-rescan', 'new-project-btn']) expect(html).not.toContain(gone);
+    const add = tags(html, 'button')[1] ?? '';
+    expect(attr(add, 'aria-haspopup')).toBe('menu');
+    expect(attr(add, 'aria-expanded')).toBe('false');
+    expect(html).not.toContain('data-testid="context-menu"');
   });
 
-  it('sizes the "+" icon 16px and the filter search icon 14px, both decorative', () => {
+  it('has no legacy "+ Root", "+ Project" or old new-project button ids', () => {
+    const html = render();
+    for (const gone of ['+ Root', '+ Project', 'new-project-btn']) expect(html).not.toContain(gone);
+  });
+
+  it('sizes the filter search icon 14px, the rescan icon 14px and the "+" icon 16px, all decorative', () => {
     const html = render();
     const svgs = tags(html, 'svg');
-    expect(svgs).toHaveLength(2);
-    const [search, plus] = svgs as [string, string];
+    expect(svgs).toHaveLength(3);
+    const [search, refresh, plus] = svgs as [string, string, string];
     expect(attr(search, 'width')).toBe('14');
     expect(attr(search, 'height')).toBe('14');
+    expect(attr(refresh, 'width')).toBe('14');
+    expect(attr(refresh, 'height')).toBe('14');
     expect(attr(plus, 'width')).toBe('16');
     expect(attr(plus, 'height')).toBe('16');
     expect(attr(search, 'aria-hidden')).toBe('true');
+    expect(attr(refresh, 'aria-hidden')).toBe('true');
     expect(attr(plus, 'aria-hidden')).toBe('true');
+  });
+
+  it('disables the rescan button when there are no roots to rescan', () => {
+    const buttons = tags(render(), 'button');
+    expect(buttons[0]).toMatch(/disabled(=""|\s|>)/);
   });
 });

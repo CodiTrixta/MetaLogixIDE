@@ -12,6 +12,7 @@ import { applyClaudePermissionMode } from './domain/claude-permission-mode';
 import { CLAUDE_PERMISSION_MODE_ENV, isClaudePermissionMode } from '@shared/claude-permission-mode';
 import { SessionRegistry, type ShellKey } from './claude-hooks/session-registry';
 import { ClaudeHookReceiver } from './claude-hooks/receiver';
+import { PromptCacheTracker } from './claude-hooks/prompt-cache-tracker';
 import { ClaudeHookRuntime } from './claude-hooks/runtime';
 import { createLaunchDecorator } from './claude-hooks/launch-decorator';
 import { createBusDecorator } from './agent-bus/bus-decorator';
@@ -31,6 +32,13 @@ import type { UsageService } from './usage/service';
 import type { P2PServices } from './p2p/types';
 import type { ChatService } from './chat/service';
 import type { CredentialStore } from './credential-store';
+import { WorktreeSizesRepo } from './repos/worktree-sizes-repo';
+import { runGit } from './git/run-git';
+import { runGitCommand } from './git/run-git-command';
+import { SizePool } from './git/worktrees/size-pool';
+import { createSizeWorker } from './git/worktrees/create-size-worker';
+import { createGitVersionProbe } from './git/worktrees/git-probe';
+import type { WorktreeDeps } from './git/worktrees/worktree-listing';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -48,6 +56,8 @@ export interface Services {
   hookReceiver: ClaudeHookReceiver;
   hookRuntime: ClaudeHookRuntime;
   hookHistory: ClaudeHookHistory;
+  /** Prompt cache warm/cold status per Claude shell, from hook transcript paths (METAI-13). */
+  promptCache?: PromptCacheTracker;
   /** Installed before the renderer can spawn a shell. */
   agentStatus: AgentStatusTracker | null;
   /** Group chats between agents; attached by `installGroupChat` at startup. */
@@ -92,6 +102,8 @@ export interface Services {
   agentBus?: import('./agent-bus/contract').AgentBusHandle;
   /** safeStorage-backed credential store; attached in createServices once `app` is ready. */
   credentialStore: CredentialStore | null;
+  /** Dependencies of the Git panel's Worktrees section: git runners, repos, and the one size pool. */
+  worktrees: WorktreeDeps;
 }
 
 /**
@@ -117,6 +129,34 @@ function applyPermissionModeEnvOverride(settings: SettingsRepo): void {
 function lastOutputAt(ptyManager: PtyManager, shell: ShellKey): number | null {
   const live = ptyManager.liveShells().find((s) => s.projectId === shell.projectId && s.shellIndex === shell.shellIndex);
   return live?.lastDataAt ?? null;
+}
+
+/** The PTY manager, with every spawn decorated by the Claude hook launch decorator. */
+/** PTY manager whose spawns pass the Claude `--settings` decorator, then the agent bus decorator. */
+function buildPtyManager(
+  sessions: SessionRegistry,
+  hookRuntime: ClaudeHookRuntime,
+  busDecorator: ReturnType<typeof createBusDecorator>,
+): PtyManager {
+  const claudeDecorator = createLaunchDecorator({
+    sessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
+  });
+  return new PtyManager({
+    spawnDecorator: (projectId, shellIndex, launch) =>
+      busDecorator(projectId, shellIndex, claudeDecorator(projectId, shellIndex, launch)),
+  });
+}
+
+/** The Worktrees section's dependencies, with the app's single size pool and saved-size repo. */
+function buildWorktreeDeps(db: Database, projects: ProjectsRepo, roots: RootsRepo, ptyManager: PtyManager): WorktreeDeps {
+  const sizes = new WorktreeSizesRepo(db);
+  return {
+    runGit, runGitCommand, projects, roots, sizes,
+    liveProjectIds: () => ptyManager.liveShells().map((shell) => shell.projectId),
+    pool: new SizePool({ createWorker: createSizeWorker, repo: sizes, now: () => Date.now() }),
+    gitVersion: createGitVersionProbe(runGit),
+    platform: process.platform,
+  };
 }
 
 /**
@@ -145,9 +185,6 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     receiver: hookReceiver, homeDir: home,
     forwarderPath: opts.hookForwarderPath ?? resolve('resources/claude-hooks/forward.cjs'),
   });
-  const claudeDecorator = createLaunchDecorator({
-    sessions: hookSessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
-  });
   // The agent bus starts after services exist; its handle is read late from `services.agentBus`.
   let busHandle: () => import('./agent-bus/contract').AgentBusHandle | null = () => null;
   const agentChat = createAgentChatPolicy({ settings, projects });
@@ -157,10 +194,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     shellIntegrationEnabled: () => settings.get('agent_bus_shell_integration'),
     rewriteShell: rewriteShellLaunch,
   });
-  const ptyManager = new PtyManager({
-    spawnDecorator: (projectId, shellIndex, launch) =>
-      busDecorator(projectId, shellIndex, claudeDecorator(projectId, shellIndex, launch)),
-  });
+  const ptyManager = buildPtyManager(hookSessions, hookRuntime, busDecorator);
   const watcher = new RootWatcher({ cap: settings.get('max_watched_paths') });
   const hookHistory = new ClaudeHookHistory({
     sessions: hookSessions,
@@ -176,12 +210,14 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
   });
   const services: Services = {
     db, roots, projects, shells, settings, prompts, ptyManager, watcher,
-    hookSessions, hookReceiver, hookRuntime, hookHistory, agentStatus: null, groupChat: null,
+    hookSessions, hookReceiver, hookRuntime, hookHistory, agentStatus: null,
+    promptCache: new PromptCacheTracker({ homeDir: home, isLive: (shell) => hookSessions.currentId(shell) !== null }), groupChat: null,
     viewedShells: new ViewedShells(), remoteViewing: new RemoteViewing(), activity,
     noticeRouter: new NoticeRouter({ localIdleMs: () => activity.idleMs(Date.now()), now: () => Date.now() }),
     dropStaging, clipboardImage: createClipboardImage(), listMise: listMiseTasks, keepAwake: null,
     homeDir: home, migrationsDir,
     credentialStore: null, agentChat,
+    worktrees: buildWorktreeDeps(db, projects, roots, ptyManager),
   };
   busHandle = () => services.agentBus ?? null;
   return services;

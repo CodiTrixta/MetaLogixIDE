@@ -3,6 +3,8 @@ import type { Project } from '@shared/types';
 import { useGitStatus } from '@renderer/hooks/useGitStatus';
 import { usePorts } from '@renderer/hooks/usePorts';
 import { useShowStatusBarPorts } from '@renderer/hooks/useShowStatusBarPorts';
+import { usePromptCache } from '@renderer/hooks/usePromptCache';
+import { promptCacheLabel, promptCacheTooltip, type PromptCacheView } from '@shared/prompt-cache';
 import { api } from '@renderer/api';
 import { toast } from '@renderer/hooks/useToasts';
 import { PALETTE_COPY, PALETTE_TESTIDS } from '@renderer/command-palette-contract';
@@ -18,7 +20,8 @@ import { Tooltip } from './Tooltip';
 
 interface LiveShell {
   projectId: number; shellIndex: number; projectName: string; pid: number;
-  cpuPercent: number; memMB: number; uptimeMs: number; idleMs: number;
+  /** null until measurable (on Windows, from the second refresh) or when the process couldn't be sampled. */
+  cpuPercent: number | null; memMB: number | null; uptimeMs: number; idleMs: number;
   launchName: string; hanging: boolean;
 }
 
@@ -33,20 +36,28 @@ interface StatusBarProps {
   readonly activeAgent?: string | null;
   /** Agent state for the visible shell — "idle" / "thinking" / "needs-input" / "finished". */
   readonly activeAgentState?: string | null;
+  /** Index of the visible shell; drives the Claude prompt cache timer (METAI-13). */
+  readonly activeShellIndex?: number;
   /** Opens the project's settings tab — used by the metaproject chip when the
    *  folder is unlinked so the fix is one hop away. Omitting it hides the
    *  "Bind" chip (there's no action to offer), leaving only the linked view. */
   readonly onOpenProjectSettings?: (() => void) | null;
+  /** Opens the "Report a bug / Leave feedback" dialog; when omitted the
+   *  button is hidden. A visible entry point here makes the dialog
+   *  discoverable to users who don't know the command palette shortcut. */
+  readonly onReportFeedback?: (() => void) | null;
 }
 
 /** The window's bottom bar: project, metaproject binding, active agent, git branch, shells chip, port chips, the ⌘K palette hint and the app version. */
-export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activeAgent, activeAgentState, onOpenProjectSettings }: StatusBarProps): React.JSX.Element {
+export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activeAgent, activeAgentState, activeShellIndex = 0, onOpenProjectSettings, onReportFeedback }: StatusBarProps): React.JSX.Element {
   const { status: localGit } = useGitStatus(project?.id ?? null);
   const git = { ...localGit, changedCount: Object.keys(localGit.files).length };
   const showPorts = useShowStatusBarPorts();
   const ports = usePorts(project?.id ?? null, showPorts);
   const label = project?.name ?? null;
   const platform = useShortcutPlatform();
+  // Only Claude shells send hook events, so main reports null for every other shell; no label check needed.
+  const promptCache = usePromptCache(project?.id ?? null, activeShellIndex, !!activeAgent);
   // App version shown at the far right so users know exactly which build
   // they're running when they hit a bug or file feedback. Cached for the
   // session — a version bump requires a relaunch anyway.
@@ -67,6 +78,7 @@ export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activ
           <span className="text-[--text]">{activeAgent}</span>
         </span>
       )}
+      {promptCache && <PromptCacheChip view={promptCache} />}
       {git.isRepo && (
         <span className="flex items-center gap-1" title={
           `${git.branch ?? 'detached'}${git.ahead ? ` · ahead ${git.ahead}` : ''}${git.behind ? ` · behind ${git.behind}` : ''}${git.dirty ? ` · ${git.changedCount} changed` : ''}`
@@ -103,6 +115,18 @@ export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activ
         </span>
       )}
       <span className="ml-auto min-w-0 overflow-hidden flex items-center gap-3 opacity-70 whitespace-nowrap">
+        {onReportFeedback && (
+          <button
+            type="button"
+            onClick={onReportFeedback}
+            aria-label="Report a bug / Leave feedback"
+            title="Report a bug / Leave feedback"
+            data-testid="statusbar-feedback"
+            className="flex items-center text-[--text-muted] hover:text-[--text] pressable"
+          >
+            <BugIcon />
+          </button>
+        )}
         <PaletteHint onOpen={onOpenPalette} platform={platform} />
         {version && (
           <>
@@ -160,9 +184,9 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
   // For the chip label we sum CPU across shells when known; when the
   // popover has never been opened we don't have live data yet, so fall
   // back to just the alive count.
-  const totalCpu = shells.reduce((n, s) => n + s.cpuPercent, 0);
+  const totalCpu = shells.reduce((n, s) => n + (s.cpuPercent ?? 0), 0);
   const anyHanging = shells.some((s) => s.hanging);
-  const anyHot     = shells.some((s) => s.cpuPercent > 70);
+  const anyHot     = shells.some((s) => (s.cpuPercent ?? 0) > 70);
 
   async function killShell(s: LiveShell) {
     if (!window.confirm(`Kill ${s.launchName} in ${s.projectName}? (shell ${s.shellIndex}, pid ${s.pid})`)) return;
@@ -214,7 +238,7 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
             {shells.map((s) => {
               const uptime = fmtDuration(s.uptimeMs);
               const idle   = fmtDuration(s.idleMs);
-              const hot    = s.cpuPercent > 70;
+              const hot    = (s.cpuPercent ?? 0) > 70;
               return (
                 <div
                   key={`${s.projectId}:${s.shellIndex}`}
@@ -236,8 +260,8 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
                       <span>pid {s.pid}</span>
                       <span>up {uptime}</span>
                       <span>idle {idle}</span>
-                      <span className={hot ? 'text-amber-400' : ''}>{s.cpuPercent.toFixed(1)}% cpu</span>
-                      <span>{s.memMB} MB</span>
+                      <span className={hot ? 'text-amber-400' : ''}>{s.cpuPercent === null ? '–' : `${s.cpuPercent.toFixed(1)}%`} cpu</span>
+                      <span>{s.memMB === null ? '–' : `${s.memMB} MB`}</span>
                     </div>
                   </div>
                   <button
@@ -254,6 +278,37 @@ function ShellsChip({ aliveCount }: { aliveCount: number }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Claude prompt cache timer (METAI-13): a clock and minutes left while the cache is warm; once it
+ * expires, "cold" and roughly how many tokens the next message will re-cache.
+ */
+export function PromptCacheChip({ view }: { view: PromptCacheView }): React.JSX.Element {
+  const tooltip = promptCacheTooltip(view);
+  const cold = view.kind === 'cold';
+  return (
+    <span
+      className={`flex items-center gap-1 ${cold ? 'text-[--hue-yellow]' : 'text-[--text-muted]'}`}
+      title={tooltip}
+      aria-label={tooltip}
+      role="status"
+      data-testid="prompt-cache-chip"
+      data-state={view.kind}
+    >
+      <span className="flex"><ClockIcon /></span>
+      <span className={cold ? '' : 'text-[--text]'}>{promptCacheLabel(view)}</span>
+    </span>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg width={ICON_SIZE.sm} height={ICON_SIZE.sm} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
   );
 }
 
@@ -285,6 +340,27 @@ function BranchIcon() {
       <circle cx="6" cy="6" r="2.5" />
       <circle cx="18" cy="18" r="2.5" />
       <path d="M6 8.5v4a4 4 0 0 0 4 4h5.5" />
+    </svg>
+  );
+}
+
+function BugIcon() {
+  return (
+    <svg
+      width={ICON_SIZE.sm} height={ICON_SIZE.sm} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    >
+      <path d="M8 2l1.5 1.5" />
+      <path d="M16 2l-1.5 1.5" />
+      <path d="M12 20v-9" />
+      <path d="M8 9h8" />
+      <path d="M6 13H3" />
+      <path d="M18 13h3" />
+      <path d="M5 6l3 3" />
+      <path d="M19 6l-3 3" />
+      <path d="M5 20l3-3" />
+      <path d="M19 20l-3-3" />
+      <rect x="8" y="6" width="8" height="12" rx="4" />
     </svg>
   );
 }

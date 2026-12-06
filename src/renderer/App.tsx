@@ -74,12 +74,18 @@ import { useWindowFullscreen } from './hooks/useWindowFullscreen';
 import { activeElementKind, terminalFocus, useWindowTerminalFocus } from './hooks/useWindowTerminalFocus';
 import { useReportViewedShells } from './hooks/useReportViewedShells';
 import { Tooltip } from './components/Tooltip';
-import { FoldPane } from './components/FoldPane';
+import { FoldPane, type FoldOptions } from './components/FoldPane';
 import { usePrefersReducedMotion } from './hooks/usePrefersReducedMotion';
 import { useTerminalGeometryHold } from './hooks/useTerminalGeometryHold';
+import { useAgentsDockFold } from './hooks/useAgentsDockFold';
+import type { DockToggleSource } from './agents-dock-fold';
+import { DOCK_MARGIN_W, DOCK_MIN_W, MAIN_MIN_W } from './agents-dock-layout';
+import { AGENTS_DOCK_TESTIDS } from './agents-dock-copy';
 
 /** Status bar fold and sheet margin/rounding transition length. */
 const STATUS_BAR_MS = 200;
+/** The Agents dock's fold opt-ins: inert while it leaves, room for its handle's 2px start overhang, and a snap to open when a shortcut lands mid-slide. */
+const DOCK_FOLD_OPTIONS: FoldOptions = { inertWhileExiting: true, startBleedPx: 2, snapOnInstant: true };
 /** The status bar's fixed height (StatusBar's h-[34px]); its slot animates to this. */
 const STATUS_BAR_HEIGHT = 34;
 import { useSplitLifecycle } from './hooks/useSplitLifecycle';
@@ -104,6 +110,7 @@ import type { SheetContent } from './frosted-chrome-contract';
 import { WorkspaceHeaderSlotContext } from './components/WorkspaceHeaderSlot';
 import { RemoteShellCommandsContext, type RemoteShellCommands } from './components/RemoteShellCommands';
 import { REMOTE_PANE_TESTIDS } from './remote-pane-contract';
+import { liveShellToShow } from './live-shell-fallback';
 
 
 interface PopoutInfo {
@@ -253,6 +260,13 @@ function MainApp() {
   const agentChatOn = useAgentChatEnabled(selected);
   const agentChatOnRef = useRef(agentChatOn);
   agentChatOnRef.current = agentChatOn;
+  // Only a pointer toggle slides the dock; shortcuts and the start-up migration switch it in one step.
+  const [agentsDockSource, setAgentsDockSource] = useState<DockToggleSource>('migration');
+  const toggleAgentsDock = useCallback((source: DockToggleSource, open?: boolean) => {
+    setAgentsDockSource(source);
+    setAgentsDockOpen((v) => open ?? !v);
+  }, [setAgentsDockOpen]);
+  const agentsDockFold = useAgentsDockFold({ setting: agentsDockOpen, context: selected !== null && !remotePane && agentChatOn, source: agentsDockSource });
   // Bumped by ⇧⌘A to focus the dock's composer without a mouse click; the
   // dock also auto-opens if it was closed when the shortcut fired.
   const [agentsComposerFocusTick, setAgentsComposerFocusTick] = useState(0);
@@ -262,7 +276,7 @@ function MainApp() {
   useEffect(() => {
     if (activeView === 'agents') {
       setActiveView('projects');
-      setAgentsDockOpen(true);
+      toggleAgentsDock('migration', true);
     }
     // Run once on mount only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -511,10 +525,37 @@ function MainApp() {
     terminalFocus.requestFocus({ projectId: selected.id, shellIndex });
   }
 
-  const restoreClosedTerminal = useCallback((projectId: number, shellIndex: number) => {
-    if (shellIndex === 0 || selectedRef.current?.id !== projectId || activeShellIndexRef.current !== shellIndex) return;
-    setActiveShellIndexFor(projectId, 0);
+  // Live lookups for showLiveShell, which runs after awaits and must not read a stale render.
+  const rightShellIndexRef = useRef(rightShellIndex);
+  rightShellIndexRef.current = rightShellIndex;
+  const isPoppedRef = useRef(isPopped);
+  isPoppedRef.current = isPopped;
+  /**
+   * Points the project's Shell view at a live shell if the remembered tab is gone. Reads the
+   * alive list fresh from main, so a tab launched a moment ago (not yet in the hook's list) is kept.
+   */
+  const showLiveShell = useCallback(async (projectId: number) => {
+    let shells: { projectId: number; shellIndex: number }[];
+    try { ({ shells } = await api.invoke('shells:alive-list', undefined as never)); } catch { return; }
+    if (selectedRef.current?.id !== projectId) return;
+    const live = shells.filter((s) => s.projectId === projectId).map((s) => s.shellIndex);
+    const next = liveShellToShow(activeShellIndexRef.current, live,
+      (index) => index === rightShellIndexRef.current || isPoppedRef.current(projectId, index));
+    if (next !== null) setActiveShellIndexFor(projectId, next);
   }, [setActiveShellIndexFor]);
+
+  const restoreClosedTerminal = useCallback((projectId: number, shellIndex: number) => {
+    if (selectedRef.current?.id !== projectId || activeShellIndexRef.current !== shellIndex) return;
+    void showLiveShell(projectId);
+  }, [showLiveShell]);
+
+  // Opening a project whose remembered tab died while the user was elsewhere used to attach the
+  // view to that dead shell: a blank terminal stuck on "Starting Claude…". Checked on each project
+  // switch only, so a shell that exits while watched keeps its exit notice and Re-launch button.
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    if (selectedId !== null) void showLiveShell(selectedId);
+  }, [selectedId, showLiveShell]);
 
   const beginTerminalTabLaunch = useCallback((projectId: number, onLaunched?: ShellLaunched) => {
     const launch = ++tabLaunchRef.current;
@@ -690,7 +731,7 @@ function MainApp() {
         setRemotePane(null);
         setActiveView('projects');
         setSelected(project);
-        try { await api.invoke('shells:launch', { projectId: project.id }); } catch { /* fine */ }
+        try { await api.invoke('shells:launch', { projectId: project.id, reuseLive: true }); } catch { /* fine */ }
         if (selectionRequestRef.current !== requestId) return;
         setMainTab('files');
         if (relPath) requestAnimationFrame(() => {
@@ -776,10 +817,10 @@ function MainApp() {
         openNewTerminalRef.current(false, tabMotionRef.current?.launchResult());
       },
       'new-terminal-window': () => openNewTerminalRef.current(true),
-      'toggle-agents-dock': () => { if (agentChatOnRef.current) setAgentsDockOpen((x) => !x); },
+      'toggle-agents-dock': () => { if (agentChatOnRef.current) toggleAgentsDock('shortcut'); },
       'focus-agents-composer': () => {
         if (!agentChatOnRef.current) return;
-        setAgentsDockOpen(true);
+        toggleAgentsDock('shortcut', true);
         setAgentsComposerFocusTick((t) => t + 1);
       },
     };
@@ -836,7 +877,7 @@ function MainApp() {
       window.removeEventListener('keydown', capture, true);
       window.removeEventListener('keydown', bubble);
     };
-  }, [openPalette, toggleSidebar, platform, restoreClosedTerminal, setSettingsOpen, setNewProjectOpen, setHelpOpen, setSearchOpen, setPromptsOpen, setScrollbackOpen]);
+  }, [openPalette, toggleSidebar, toggleAgentsDock, platform, restoreClosedTerminal, setSettingsOpen, setNewProjectOpen, setHelpOpen, setSearchOpen, setPromptsOpen, setScrollbackOpen]);
 
   // Keep the OS window title in sync with the current project so it reads
   // "lawreader — MetaLogix IDE" in Mission Control, Dock previews, and every
@@ -863,7 +904,7 @@ function MainApp() {
       if (mainTabRef.current === 'shell') terminalFocus.requestProjectFocus(project.id);
       setSelected(project);
       selectedIt = true;
-      await api.invoke('shells:launch', { projectId: project.id });
+      await api.invoke('shells:launch', { projectId: project.id, reuseLive: true });
     } catch (e) {
       // Only surface the toast when the failure is for the current pick —
       // otherwise a stale evictee-failure would confuse the user.
@@ -1096,7 +1137,7 @@ function MainApp() {
           agentsHidden={!agentChatOn}
           onSelect={(v) => {
             if (v === 'agents') {
-              if (agentChatOn) setAgentsDockOpen((x) => !x);
+              if (agentChatOn) toggleAgentsDock('pointer');
               return;
             }
             const next = sidebarOpen && activeView === v && v !== 'projects' ? 'projects' : v;
@@ -1154,7 +1195,7 @@ function MainApp() {
                           onDismiss={() => setActiveView('projects')}
                         />
                       )}
-                      {activeView === 'git' && <GitPanel projectId={selected?.id ?? null} onOpenInDiff={openInDiff} />}
+                      {activeView === 'git' && <GitPanel projectId={selected?.id ?? null} onOpenInDiff={openInDiff} onOpenProject={pick} />}
                       {activeView === 'tasks' && (
                         <TasksPanel
                           projectId={selected?.id ?? null}
@@ -1193,6 +1234,7 @@ function MainApp() {
             </FoldPane>
           )}
         </AnimatePresence>
+        <div className="workspace-row flex flex-1 min-w-0 min-h-0" data-testid={AGENTS_DOCK_TESTIDS.row}>
         <div className="workspace-header-container flex flex-1 flex-col min-h-0 min-w-[360px] overflow-hidden" data-testid="main-column">
             <LegacyBlockPrompt />
             {!remotePane && !boardVisible && (
@@ -1375,55 +1417,69 @@ function MainApp() {
                     aliveCount={aliveCount}
                     activeAgent={activeShellAgentLabel}
                     activeAgentState={activeShellAgentStateLabel}
+                    activeShellIndex={activeShellIndex}
                     onOpenPalette={() => openPalette('')}
                     keepAwake={keepAwake}
                     onOpenProjectSettings={selected ? () => openProjectSettings(selected) : null}
+                    onReportFeedback={() => setFeedbackOpen(true)}
                   />
                 </div>
               </m.div>
             )}
           </AnimatePresence>
         </div>
-        {agentChatOn && agentsDockOpen && selected && !remotePane && (
-          <>
-            <ResizeHandle
-              value={agentsDockWidth}
-              onChange={setAgentsDockWidth}
-              onReset={() => setAgentsDockWidth(340)}
-              min={260}
-              max={640}
-              side="right"
-              onDraggingChange={setColumnDragging}
-            />
-            <aside
-              className="shrink min-w-[240px] mr-2 flex flex-col min-h-0"
-              style={{ width: agentsDockWidth }}
-              data-testid="agents-dock"
-              aria-label="Agents"
-            >
-              <AgentChatTab
-                projectId={selected.id}
-                selfDevice={selfDeviceName}
-                focusTick={agentsComposerFocusTick}
-                barMinHeight={workspaceHeaderHeight || undefined}
-                panelClassName="workspace-sheet rounded-[14px] bg-[--surface-sheet] overflow-hidden !border-0"
-                panelSheetContent="shell"
-                barEnd={
-                  <Tooltip label="Close Agents pane" shortcut="⌘J to reopen">
-                    <button
-                      onClick={() => setAgentsDockOpen(false)}
-                      aria-label="Close Agents pane"
-                      className="w-5 h-5 flex items-center justify-center rounded text-[--text-muted] hover:bg-[--panel-strong] hover:text-[--text]"
-                      data-testid="agents-dock-close"
-                    >
-                      ×
-                    </button>
-                  </Tooltip>
-                }
-              />
-            </aside>
-          </>
+        {agentChatOn && selected && !remotePane && (
+          <AnimatePresence initial={false} custom={agentsDockFold.custom}>
+            {agentsDockOpen && (
+              <FoldPane
+                key="agents-dock"
+                size={{ clamp: { min: DOCK_MIN_W + DOCK_MARGIN_W, max: agentsDockWidth + DOCK_MARGIN_W, reserve: MAIN_MIN_W } }}
+                anchor="start"
+                custom={agentsDockFold.custom}
+                onFoldComplete={agentsDockFold.onFoldComplete}
+                options={DOCK_FOLD_OPTIONS}
+              >
+                <ResizeHandle
+                  value={agentsDockWidth}
+                  onChange={setAgentsDockWidth}
+                  onReset={() => setAgentsDockWidth(340)}
+                  min={260}
+                  max={640}
+                  side="right"
+                  onDraggingChange={setColumnDragging}
+                />
+                <aside
+                  className="shrink min-w-[240px] mr-2 flex flex-col min-h-0"
+                  style={{ width: agentsDockWidth }}
+                  data-testid="agents-dock"
+                  aria-label="Agents"
+                >
+                  <AgentChatTab
+                    projectId={selected.id}
+                    selfDevice={selfDeviceName}
+                    focusTick={agentsComposerFocusTick}
+                    barMinHeight={workspaceHeaderHeight || undefined}
+                    panelClassName="workspace-sheet rounded-[14px] bg-[--surface-sheet] overflow-hidden !border-0"
+                    panelSheetContent="shell"
+                    barEnd={
+                      <Tooltip label="Close Agents pane" shortcut="⌘J to reopen">
+                        <button
+                          onClick={() => toggleAgentsDock('pointer', false)}
+                          aria-label="Close Agents pane"
+                          className="w-5 h-5 flex items-center justify-center rounded text-[--text-muted] hover:bg-[--panel-strong] hover:text-[--text]"
+                          data-testid="agents-dock-close"
+                        >
+                          ×
+                        </button>
+                      </Tooltip>
+                    }
+                  />
+                </aside>
+              </FoldPane>
+            )}
+          </AnimatePresence>
         )}
+        </div>
       </div>
 
       {unloadTarget && <UnloadSessionDialog key={unloadTarget.id} project={unloadTarget}

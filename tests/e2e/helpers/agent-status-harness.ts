@@ -18,6 +18,7 @@ import {
 } from '../../../src/shared/agent-state';
 import {
   baseEnv,
+  closeApp,
   guardedLaunch,
   projectId,
   openProject,
@@ -119,7 +120,8 @@ export async function launchStatus(
       root,
       claude,
       close: async () => {
-        await app.close();
+        // Bounded: a plain app.close() can hang on Windows CI and eat the whole test timeout.
+        await closeApp(app);
         rmSync(home, { recursive: true, force: true });
         rmSync(root, { recursive: true, force: true });
       },
@@ -240,7 +242,8 @@ export async function expectDot(
   dot: Locator,
   state: AgentState,
   label: string,
-  timeout = 2000,
+  // Generous: Windows CI runners can take several seconds to reflect a state change.
+  timeout = 10_000,
 ): Promise<void> {
   await expect(dot).toHaveAttribute(AGENT_DOT.stateAttr, state, { timeout });
   await expect(dot).toHaveAttribute('title', label);

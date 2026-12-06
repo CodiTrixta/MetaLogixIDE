@@ -59,9 +59,29 @@ export function SidebarHeader({ filter, onFilterChange, onNewProject, roots, ref
     }),
   });
 
+  function runRescan() {
+    void rescanRoots({
+      rootIds: roots.map((r) => r.id),
+      rescanRoot: async (id) => (await api.invoke('roots:rescan', { id })).discovered,
+      refreshProjects,
+      notify: toast,
+      setRescanning,
+    });
+  }
+
   return (
     <div className="flex items-center gap-2">
       <FilterField value={filter} onChange={onFilterChange} />
+      <button
+        onClick={runRescan}
+        disabled={rescanning || roots.length === 0}
+        aria-label={SIDEBAR_COPY.rescanButtonLabel}
+        data-testid={SIDEBAR_TESTIDS.rescanButton}
+        title={SIDEBAR_COPY.rescanButtonTitle}
+        className="shrink-0 w-9 h-9 rounded-[10px] flex items-center justify-center bg-[--surface-field] hover:bg-[--surface-active] text-[--text-muted] hover:text-[--text] pressable disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <RefreshIcon spinning={rescanning} />
+      </button>
       <button
         ref={addRef}
         onClick={openMenu}
@@ -109,6 +129,20 @@ function PlusIcon() {
   return (
     <svg width={ICON_SIZE.lg} height={ICON_SIZE.lg} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
       <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function RefreshIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      width={ICON_SIZE.md} height={ICON_SIZE.md} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      className={spinning ? 'animate-spin' : undefined}
+    >
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
     </svg>
   );
 }

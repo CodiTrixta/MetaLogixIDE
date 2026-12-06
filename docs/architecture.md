@@ -197,6 +197,16 @@ stay cheap and must never wait on a child process.
   a broken pipe leaves git's exit status and stderr unchanged. Other stdin
   write errors return a failure result
   (`src/main/git/run-git-command.ts:33-63`).
+- **Worktree sizes are counted in a worker thread.** `git:worktrees-size`
+  never walks a folder on the main thread. `SizePool`
+  (`src/main/git/worktrees/size-pool.ts`) starts one Node worker thread per
+  count, runs at most 2 at a time with up to 64 queued, and joins a request
+  for a target that is already being counted. A count is stopped after 60 s;
+  the last progress figure (posted about every 250 ms) becomes a partial
+  result. A panel's requests share one ticket, and `git:worktrees-size-cancel`
+  stops every count held only by that ticket.
+  The remove dialog's search for nested repositories runs through the same
+  pool (`SizePool.scan`), with the same limit and ticket cancel.
 - **mise task listing is asynchronous.** `tasks:discover` and `tasks:run`
   list mise tasks through the async `execFile` in `listMiseTasks`
   (`src/main/domain/mise-cli.ts:48`). mise is killed after 5 s. A project
@@ -426,6 +436,15 @@ so it gets the Shell sheet's surface and 14px corners, but it draws no
 border. The composer sits below the panel, on the chrome, and its text box
 is a little darker than the panel. The roster bar and the composer have no
 horizontal padding, so they line up with the panel's edges.
+The dock slides in and out when the user clicks the Agents button in the
+activity bar or the dock's close button. It uses the same fold as the
+sidebar (see "Split shell and motion"). Other changes switch it in one
+step: ⌘J, ⇧⌘A, the start-up migration, app start, a remote pane, and a
+project change that shows or hides the dock. Its width is 340px by default
+(the user can resize it from 260px to 640px) and it shrinks to 240px, plus
+an 8px right margin, so the main column keeps 360px (PR #35). The slide
+keeps this shrink, because the dock's final width is a CSS `clamp` of the
+`.workspace-row` width (see the motion rules).
 Dialogs and popovers keep their edges because they float.
 
 `src/renderer/styles.css` ("Chrome surfaces and semantic hues") derives every
@@ -1063,6 +1082,10 @@ kill.
 | Presentation | `src/renderer/components/ShellTabsBar.tsx`, `SplitPill.tsx` | The tab strip: chips, the new-shell menu, and the labelled **Split** toggle (`aria-pressed`). |
 | Presentation | `src/renderer/components/ShellSplit.tsx`, `SplitPaneHeader.tsx`, `SplitGutter.tsx`, `FoldPane.tsx` | Split mode: pane cards, headers (dot, label, abbreviated project path, To tab, Close), the focused-pane ring, and the resizable gutter (**Resize panes**, arrow keys move it by 2%). |
 | Logic | `src/renderer/shell-label.ts`, `split-ratio.ts`, `split-copy.ts` | Chip labels and which shells the strip hides; the ratio default, clamp and sanitising; exact test ids and copy. |
+| Presentation | `src/renderer/components/FoldPane.tsx` (shared fold) | Takes a `size`: `{ share }`, `'intrinsic'`, or `{ clamp: { min, max, reserve } }`. The clamp sets `--fold-size` to `clamp(min, 100cqw - reserve, max)` in CSS, against the nearest inline-size container. Optional `options`: `inertWhileExiting` (blur focus and set `inert` on a leaving pane) `startBleedPx` (widen the clip box past the start edge) and `snapOnInstant` (when `custom.instant` turns on while the pane stays, jump a running fold to its end in one step). All are off by default, so the sidebar and split do not change. |
+| Presentation | `src/renderer/styles.css` (`.workspace-row`) | `.workspace-row` holds the main column and the Agents dock. It is an inline-size container (`container-type: inline-size`), which is the `100cqw` base of the dock's clamp. It is not a containing block for `position: fixed` descendants (size containment does not create one), so fixed elements inside it are still placed against the window. |
+| Logic | `src/renderer/agents-dock-fold.ts`, `agents-dock-layout.ts`, `agents-dock-copy.ts` | The pure fold state machine (`stepDockFold`: only a pointer toggle with a visible dock animates; a shortcut during a running slide ends it in one step and the terminal hold is released when the dock reaches its end state; a context change is instant and drops a running fold). The layout constants 240, 8 and 360 (they must match the App classes `min-w-[240px]`, `mr-2`, `min-w-[360px]`). The dock's test ids. |
+| Adapter | `src/renderer/hooks/useAgentsDockFold.ts` | Runs the state machine each render, holds terminal geometry during a pointer slide, and reads reduced motion live. The hold watchdog counts as fold complete, so the next slide takes a fresh hold. |
 | Logic | `src/renderer/pane-fold.ts`, `pending-kill.ts`, `terminal-geometry-hold.ts`, `menu-motion.ts`, `motion-tokens.ts` | Fold and menu transitions, shells awaiting a kill or an activation after their exit, the terminal size hold, and the shared durations and easings. |
 | Adapter | `src/renderer/hooks/useTerminalGeometryHold.ts`, `usePrefersReducedMotion.ts` | Holds terminal refits while a fold runs; reads the OS reduced-motion setting live. |
 | State | `src/renderer/hooks/useSplitLifecycle.ts`, `src/renderer/App.tsx` | The hook owns close, To tab, and the pending kill and activation sets with their flush and focus effects; App holds `rightShellIndex`, `splitRatio` and the sidebar fold, and wires the hook. |
@@ -1081,9 +1104,25 @@ Rules:
   mid-fold toggle. The left terminal is never remounted by a split open
   or close.
 - Keyboard toggles (⌘B or Ctrl+B, ⌘\ or Ctrl+\, palette commands) stay instant.
+- The Agents dock is also a `--fold` fold. It anchors at its start edge
+  and slides only on a pointer toggle (activity-bar button, dock close
+  button). ⌘J, ⇧⌘A, the start-up migration, app start and context changes
+  (remote pane, project selection) switch it in one step. A context change
+  also drops a fold that is running. A shortcut pressed while the dock is
+  sliding ends the slide in one step (⇧⌘A snaps it fully open). Terminals
+  hold their size during the slide, like other folds, and refit once.
+- The dock's final width is `clamp(248px, 100cqw - 360px, width + 8px)`
+  against `.workspace-row`, where `width` is the saved dock width. The
+  clamp lives in CSS, so a narrow window keeps PR #35's shrink at every
+  frame of the slide. The main column keeps at least 360px.
+- A leaving dock is inert. Focus inside it is blurred when the exit starts
+  and the `inert` attribute is set until it unmounts.
+- The dock's resize handle overhangs the dock by 2px. `startBleedPx: 2`
+  widens the clip box so the handle stays painted and can be hit.
 - With reduced motion, panes and menus fade (at least 150ms) and the
-  layout changes in one step. The panes read the setting live because
-  motion's `useReducedMotion` reads it once per mount.
+  layout changes in one step. The Agents dock does the same as the
+  sidebar. The panes read the setting live because motion's
+  `useReducedMotion` reads it once per mount.
 - `ContextMenu` and the new-shell menu animate in and out. A leaving menu
   drops its backdrop, role and test id and takes no pointer or keyboard
   input; reopening during an exit reuses the same instance, and a menu
@@ -1642,6 +1681,99 @@ Rules:
   Switching from Diff back to Shell does not focus the terminal.
 - The Git panel uses the same `git:panel-status` and `git:file-diff`
   handlers. It keeps its own unified diff, without highlighting.
+
+### Git worktrees
+
+The sidebar Git panel has a collapsible Worktrees section for local
+projects. It lists every worktree of the project's repository, shows the
+size on disk of each one, of the shared git data and in total, and can
+sort the rows by size. From a row the user can remove a worktree or open it
+as a project, and the section can create a new worktree. Remote projects do
+not get the section: the Git panel is not mounted for them, and no p2p
+method was added.
+
+| Layer | File | Responsibility |
+|---|---|---|
+| Contract | `src/shared/worktree-types.ts` | Every shape the section uses, and the eight `git:worktrees-*` channels in `src/shared/ipc-contract.ts`. Expected failures are result values, never thrown errors. |
+| Logic | `src/shared/parse-worktree-list.ts` | Parses `git worktree list --porcelain -z`. NUL separators keep paths with spaces or newlines intact. |
+| Logic | `src/shared/parse-porcelain-loss.ts` | Counts modified and untracked files from `git status --porcelain -z` for the remove dialog's loss step. |
+| Logic | `src/shared/branch-name.ts` | `validateBranchName`: git's documented ref-name rules, used by the create dialog and by main before git runs. Git still has the final say. |
+| IO | `src/main/git/worktrees/git-probe.ts` | Checks git is installed and at least 2.36, and whether the folder is a repository or a submodule. |
+| IO | `src/main/git/worktrees/worktree-listing.ts` | The shared listing and allow-list: a fresh `git worktree list` per request, path matching, the current worktree, the live-shell check, and git's message without `fatal: `. Remove, open, create and the service build on it. |
+| IO | `src/main/git/worktrees/worktree-service.ts` | Lists worktrees, marks the current, missing, busy and nested-holding ones, attaches saved sizes, requests counts, and lists local branches. |
+| Logic | `src/main/git/worktrees/worktree-paths.ts` | Path identity by real path, with case folding on Windows. |
+| IO | `src/main/git/worktrees/size-walk.ts`, `size-worker.ts`, `size-pool.ts`, `create-size-worker.ts` | The size count, and the search for nested repositories that runs on the same walk (see Main-process responsiveness). |
+| IO | `src/main/git/worktrees/worktree-remove.ts` | The remove preview and the remove. |
+| IO | `src/main/git/worktrees/worktree-open.ts` | Open as project. |
+| IO | `src/main/git/worktrees/worktree-create.ts`, `info-exclude.ts` | Create, and the `.worktrees/` line in `info/exclude`. |
+| IO | `src/main/repos/worktree-sizes-repo.ts` | Saved sizes in the `worktree_sizes` table (`migrations/0006_worktree_sizes.sql`). |
+| IO | `src/main/git/worktrees/handlers.ts` | Thin handlers: request-shape checks, project lookup, service call. |
+| Presentation | `src/renderer/hooks/useWorktrees.ts`, `useWorktreeSizes.ts` | Load the list and request sizes behind request gates. No timer: nothing is polled. |
+| Logic | `src/renderer/format-size.ts`, `relative-age.ts`, `worktree-total.ts`, `worktrees-open-store.ts` | Decimal units, "2 min ago", the total and the sort, and the per-project open state in `localStorage`. |
+| Presentation | `src/renderer/components/git/WorktreesSection.tsx`, `WorktreeRow.tsx`, `WorktreeSizeCell.tsx`, `RemoveWorktreeDialog.tsx`, `CreateWorktreeDialog.tsx` | The section, its rows and both dialogs, mounted by `GitPanel.tsx`. |
+| Contract | `src/renderer/worktrees-copy.ts` | Every string and test id of the section and its dialogs. |
+
+Rules:
+
+- **Git 2.36 or later.** Older git, or no git, shows a one-line message in
+  place of the list.
+- **Every path from the renderer is checked against a fresh
+  `git worktree list`.** A path that is not listed gets `stale`, and the
+  renderer shows a plain error and refreshes. This also limits size counts
+  to listed worktrees and the common git folder.
+- **Size counting.** A size is allocated bytes (`blocks` × 512) like `du`.
+  It counts ignored files such as `node_modules`, counts a hard-linked file
+  once, and never follows symlinks. A worktree's own `.git` and every
+  worktree nested inside it are left out. Unreadable folders are skipped and
+  the figure is marked approximate. On Windows the figure is the sum of file
+  sizes and is always marked approximate. Shared git data is the
+  repository's common git folder, counted once. The header total is marked
+  "at least" when any part is partial, failed or still counting, and
+  approximate when any part is approximate.
+- **Saved sizes.** Each finished or partial count is saved in
+  `worktree_sizes` and survives a restart. When the section opens it
+  recounts only entries with no saved size, a partial one, or one older
+  than 10 minutes (`SIZE_STALE_MS`). Refresh, create and remove recount
+  all. Saved rows for paths that are no longer worktrees of that repository
+  are deleted. The section starts collapsed and counts nothing while
+  collapsed; collapsing or switching project cancels counts in progress.
+- **Remove.** Not offered for the main, locked, bare or current worktree, or
+  for one where a metaIDE shell runs: a shell counts when its project's
+  launch folder is the worktree or inside it. A shell that `cd`ed in, or a
+  process started outside metaIDE, is not detected. Every check runs again
+  at confirm time. Remove is refused when another worktree or git
+  repository sits inside the folder at any depth, including under ignored
+  folders that `git status` does not report. Main finds them three ways:
+  listed worktrees inside the folder, untracked `??` entries ending in `/`,
+  and a walk for any `.git` below the top level that never follows a
+  symlink. The walk is a `SizePool.scan` job with the size count's 60 s
+  limit and goes to the front of the pool's queue; it runs for the preview
+  (under the dialog's ticket) and again at confirm, after which the shell,
+  nesting and loss checks run once more right before git. A repository
+  created inside an ignored folder after the walk has passed it can still
+  be deleted: no check and delete happen in one step.
+  A walk that hits the limit needs `acknowledgedUnscanned`, sent only from
+  the dialog's "Remove without checking" step; anything found always
+  blocks. Uncommitted files, or commits on no branch in a detached
+  worktree, need a second, explicit step that names the loss. The request
+  carries the loss the user saw (`acknowledgedLoss`); a larger loss at
+  confirm returns `needs-confirm` with the new figures. `--force` is passed
+  only when an acknowledged loss includes files. The branch is never
+  deleted. Removing a missing worktree clears only git's record. In every
+  case the metaIDE projects at or inside the folder are deleted, with their
+  saved shells and prompts, after git succeeds.
+- **Open as project.** Reuses the project whose real path matches, unhiding
+  a hidden one. Otherwise it adds one project for exactly that folder under
+  the current project's root, in the same path form a rescan produces, so a
+  rescan never adds a second row. No root is added.
+- **Create.** Runs `git worktree add` through `runGitCommand`, so hooks and
+  credential helpers run, and stops it after 5 minutes. A new branch starts
+  at the selected project's current commit. The default folder is
+  `<main worktree>/.worktrees/<branch with slashes as dashes>`; if that
+  folder is not already ignored, `.worktrees/` is appended to the
+  repository's `info/exclude` (never `.gitignore`). A non-empty target
+  folder is refused before git runs, because git creates the branch before
+  it rejects the folder.
 
 ### Group chats between agents
 

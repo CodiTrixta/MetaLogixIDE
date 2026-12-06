@@ -12,6 +12,8 @@ export const SIDEBAR_COPY = {
   menuAddRoot: 'Add root folder…',
   menuRescan: 'Rescan roots',
   menuRescanning: 'Rescanning…',
+  rescanButtonLabel: 'Rescan root folders for new projects',
+  rescanButtonTitle: "Scan your root folders for projects that showed up since MetaIDE last looked (new folders you made in Finder, a terminal, a git clone, etc).",
   projectsHeading: 'Projects',
 } as const;
 
@@ -19,6 +21,7 @@ export const SIDEBAR_COPY = {
 export const SIDEBAR_TESTIDS = {
   filter: 'sidebar-filter',
   addButton: 'sidebar-add-btn',
+  rescanButton: 'sidebar-rescan-btn',
   menuNewProject: 'sidebar-add-new-project',
   menuAddRoot: 'sidebar-add-root',
   menuRescan: 'sidebar-add-rescan',

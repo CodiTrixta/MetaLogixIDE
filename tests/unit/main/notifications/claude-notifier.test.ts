@@ -48,18 +48,18 @@ function stop(shell: ShellKey): AppliedHook {
 }
 
 describe('ClaudeNotifier — content (AC1, AC2, AC9, AC10)', () => {
-  it('a needs-input event shows exactly one notification with the project/shell title and Claude message', () => {
+  it('a needs-input event shows exactly one notification with the project and what Claude needs, and the Claude message when no tool is known', () => {
     const { notifier, shown } = setup();
     notifier.handle(notification(API0, 'permission_prompt', 'Claude needs your permission to use Bash'));
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toMatchObject({ title: 'api — shell 0', body: 'Claude needs your permission to use Bash' });
+    expect(shown[0]).toMatchObject({ title: 'api — Claude needs permission', body: 'Claude needs your permission to use Bash' });
   });
 
-  it('a finished event shows the fixed body and never response text', () => {
+  it('a finished event without a transcript reader shows the fixed body', () => {
     const { notifier, shown } = setup();
     notifier.handle(applied(WEB2, { hookEventName: 'Stop', message: 'the reply' }, 'busy', 'idle'));
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toMatchObject({ title: 'web — shell 2', body: 'Claude finished and is waiting for you' });
+    expect(shown[0]).toMatchObject({ title: 'web — Claude finished', body: 'Claude finished and is waiting for you' });
   });
 
   it('truncates a long message to 200 characters', () => {
@@ -90,7 +90,7 @@ describe('ClaudeNotifier — content (AC1, AC2, AC9, AC10)', () => {
   it('an unknown project falls back to its id in the title', () => {
     const { notifier, shown } = setup();
     notifier.handle(stop({ projectId: 7, shellIndex: 3 }));
-    expect(shown[0]!.title).toBe('#7 — shell 3');
+    expect(shown[0]!.title).toBe('#7 — Claude finished');
   });
 });
 
@@ -227,7 +227,7 @@ describe('ClaudeNotifier — suppression', () => {
     const { notifier, shown, deps } = setup({ viewing: (s) => s.projectId === API0.projectId && s.shellIndex === API0.shellIndex });
     notifier.handle(stop(API0));
     notifier.handle(stop(WEB2));
-    expect(shown.map((s) => s.title)).toEqual(['web — shell 2']);
+    expect(shown.map((s) => s.title)).toEqual(['web — Claude finished']);
     expect(deps.isViewing).toHaveBeenCalledWith(API0);
   });
 });
@@ -320,5 +320,70 @@ describe('withoutHookConfirmed (AC18, AC19)', () => {
   it('keeps everything when nothing is confirmed', () => {
     const done = [{ ...API0, durationMs: 9000 }];
     expect(withoutHookConfirmed(done, () => false)).toEqual(done);
+  });
+});
+
+describe('ClaudeNotifier — useful detail', () => {
+  function rich(extra: { lastReply?: (p: string) => Promise<string | null>; tabs?: number } = {}) {
+    const base = setup();
+    let clock = 1_000_000;
+    const notifier = new ClaudeNotifier({
+      ...base.deps,
+      now: () => clock,
+      shellTab: (s) => ({ position: s.shellIndex + 1, count: extra.tabs ?? 1, label: 'Claude' }),
+      lastReply: extra.lastReply,
+    });
+    return { ...base, notifier, advance: (ms: number) => { clock += ms; } };
+  }
+  const transcript = '/home/u/.claude/projects/p/s.jsonl';
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('says what a permission prompt is for, from the tool Claude was about to use', () => {
+    const { notifier, shown } = rich();
+    notifier.handle(applied(API0, { hookEventName: 'PreToolUse', toolName: 'Bash', toolTarget: 'npm test' }, 'busy', 'busy'));
+    notifier.handle(notification(API0, 'permission_prompt', 'Claude needs your permission to use Bash'));
+    expect(shown[0]).toMatchObject({ title: 'api — Claude needs permission', body: 'Wants to run: npm test' });
+  });
+
+  it('falls back to the Claude message when the tool request is stale', () => {
+    const { notifier, shown, advance } = rich();
+    notifier.handle(applied(API0, { hookEventName: 'PreToolUse', toolName: 'Bash', toolTarget: 'npm test' }, 'busy', 'busy'));
+    advance(3 * 60_000);
+    notifier.handle(notification(API0, 'permission_prompt', 'Claude needs your permission to use Bash'));
+    expect(shown[0]!.body).toBe('Claude needs your permission to use Bash');
+  });
+
+  it('a finished turn shows its duration and the first line of the reply', async () => {
+    const lastReply = vi.fn(async () => '## Done\nFixed the redirect; tests pass.');
+    const { notifier, shown, advance } = rich({ lastReply });
+    notifier.handle(applied(API0, { hookEventName: 'UserPromptSubmit' }, 'idle', 'busy'));
+    advance(252_000);
+    notifier.handle(applied(API0, { hookEventName: 'Stop', transcriptPath: transcript }, 'busy', 'idle'));
+    await flush();
+    expect(lastReply).toHaveBeenCalledWith(transcript);
+    expect(shown[0]).toMatchObject({ title: 'api — Claude finished · 4m 12s', body: 'Done' });
+  });
+
+  it('still notifies with the fixed body when the reply cannot be read', async () => {
+    const { notifier, shown } = rich({ lastReply: async () => { throw new Error('gone'); } });
+    notifier.handle(applied(API0, { hookEventName: 'Stop', transcriptPath: transcript }, 'busy', 'idle'));
+    await flush();
+    expect(shown[0]).toMatchObject({ title: 'api — Claude finished', body: 'Claude finished and is waiting for you' });
+  });
+
+  it('names the tab when the project has several open', () => {
+    const { notifier, shown } = rich({ tabs: 3 });
+    notifier.handle(stop(WEB2));
+    expect(shown[0]!.title).toBe('web (tab 3) — Claude finished');
+  });
+
+  it('forwards the richer body to the fleet', async () => {
+    const forward = vi.fn(() => true);
+    const base = setup({ forward });
+    const notifier = new ClaudeNotifier({ ...base.deps, lastReply: async () => 'All green.' });
+    notifier.handle(applied(API0, { hookEventName: 'Stop', transcriptPath: transcript }, 'busy', 'idle'));
+    await flush();
+    expect(forward).toHaveBeenCalledWith(API0, { kind: 'finished', body: 'All green.' });
+    expect(base.shown).toHaveLength(0);
   });
 });

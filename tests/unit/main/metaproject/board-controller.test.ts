@@ -139,6 +139,16 @@ it.each([
   expect(guestReplyDecision({ url: `${origin}${path}`, resourceType, statusCode, responseHeaders: location ? { Location: [location] } : {} }, origin)).toBe(expected);
 });
 
+it.each([
+  // METAI-19: the board's live updates (Socket.IO) upgrade to a WebSocket on the same host.
+  [origin.replace(/^http/, 'ws') + '/socket.io/?EIO=4&transport=websocket', 'webSocket', 101, null],
+  [origin.replace(/^http/, 'ws') + '/socket.io/', 'xhr', 200, 'protocol'],
+  ['wss://other.test/socket.io/', 'webSocket', 101, 'protocol'],
+  ['https://other.test/app.js', 'script', 200, 'protocol'],
+] as const)('accepts only a same-host WebSocket from the ws(s) origin: %s (%s)', (url, resourceType, statusCode, expected) => {
+  expect(guestReplyDecision({ url, resourceType, statusCode, responseHeaders: {} }, origin)).toBe(expected);
+});
+
 function nativeGuest() {
   const eventBus = new EventEmitter();
   const id = 42;

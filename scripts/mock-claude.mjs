@@ -64,6 +64,28 @@ function resolveHeaderTemplate(template, allowedEnvVars) {
   ));
 }
 
+/**
+ * UserPromptSubmit hooks still running. Their "HOOK-DONE" line must not land on the bottom of a
+ * status screen drawn meanwhile (METAI-20: on Windows the PowerShell hook takes ~1 s, so it used to
+ * finish after the screen and corrupt its last line, e.g. "Esc to cancelHOOK-DONE ...").
+ */
+const promptHooksInFlight = new Set();
+
+/** Registers a running prompt hook; returns the function that marks it finished. */
+function trackPromptHook(body) {
+  if (body.hook_event_name !== 'UserPromptSubmit') return () => {};
+  let done;
+  const running = new Promise((resolve) => { done = resolve; });
+  promptHooksInFlight.add(running);
+  return () => { promptHooksInFlight.delete(running); done(); };
+}
+
+/** Waits (at most `ms`) for running prompt hooks to print their HOOK-DONE line. */
+function settlePromptHooks(ms = 3000) {
+  if (promptHooksInFlight.size === 0) return Promise.resolve();
+  return Promise.race([Promise.all([...promptHooksInFlight]), new Promise((resolve) => setTimeout(resolve, ms))]);
+}
+
 /** Fire-and-forget POST of one Claude Code hook event; a no-op without hook config. */
 function postHook(body) {
   const hookConfig = hookSettings?.[body.hook_event_name]?.[0]?.hooks?.[0];
@@ -73,10 +95,12 @@ function postHook(body) {
     const child = spawn(isPowerShell ? 'powershell.exe' : '/bin/sh',
       isPowerShell ? ['-NoProfile', '-Command', hookConfig.command] : ['-c', hookConfig.command],
       { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    child.on('error', () => {});
+    const finished = trackPromptHook(body);
+    child.on('error', finished);
     child.stdin.on('error', () => {});
     child.once('close', (status) => {
       if (status === 0 && body.hook_event_name === 'UserPromptSubmit') process.stdout.write('HOOK-DONE UserPromptSubmit\n');
+      finished();
     });
     child.stdin.end(JSON.stringify(body));
     return;
@@ -86,12 +110,13 @@ function postHook(body) {
   for (const [key, template] of Object.entries(hookConfig.headers ?? {})) {
     headers[key] = resolveHeaderTemplate(template, hookConfig.allowedEnvVars ?? []);
   }
+  const finished = trackPromptHook(body);
   fetch(hookConfig.url, { method: 'POST', headers, body: JSON.stringify(body) }).then(
     (response) => {
       if (response.ok && body.hook_event_name === 'UserPromptSubmit') process.stdout.write('HOOK-DONE UserPromptSubmit\n');
     },
     () => {},
-  );
+  ).finally(finished);
 }
 
 // ─── Agent bus plugin (only present when launched with --plugin-dir <dir>) ──
@@ -338,8 +363,17 @@ function statusHistory() {
 
 process.stdout.write(isContinue ? 'mock-claude resumed\n> ' : 'mock-claude ready\n> ');
 process.stdin.setEncoding('utf8');
+// Lines are handled in order; a status screen first lets running prompt hooks finish (METAI-20).
+let lineQueue = Promise.resolve();
 process.stdin.on('data', (chunk) => {
   const line = String(chunk).trim();
+  lineQueue = lineQueue.then(async () => {
+    if (line.startsWith('/status-')) await settlePromptHooks();
+    handleLine(line);
+  });
+});
+
+function handleLine(line) {
   if (!line.startsWith('/status-') || line === '/status-history') currentStatus = null;
   if (line === '/status-ready') {
     statusScreen('ready');
@@ -417,4 +451,4 @@ process.stdin.on('data', (chunk) => {
     if (line !== '') postHook({ hook_event_name: 'UserPromptSubmit' });
     process.stdout.write(`echo: ${line}\n> `);
   }
-});
+}

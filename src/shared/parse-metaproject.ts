@@ -1,4 +1,5 @@
-/** Lossless assignment edits for a conservative subset of single-document YAML block mappings. */
+/** Lossless assignment edits for single-document YAML whose root is a block mapping. */
+import { isMap, isScalar, LineCounter, parseAllDocuments, type Pair } from 'yaml';
 import { remoteProjectId, type RemoteProjectId } from './metaproject-contract';
 
 export interface MetaprojectLink {
@@ -64,87 +65,67 @@ function readEntry(field: Field, index: number, prefix: string, remaining: strin
   return { field, index, prefix, value, quote: parts?.[1] ?? '', suffix: parts?.[4] ?? '' };
 }
 
-type MappingLine = { indent: number; key: string; prefix: string; value: string; index: number };
-type Level = { indent: number; keys: Set<string> };
-
-function tokenize(text: string): MappingLine[] | null {
-  const tokens: MappingLine[] = [];
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
-    if (/^[ \t]*(?:#|$)/.test(raw)) continue;
-    const line = raw.trimStart();
-    const indent = raw.length - line.length;
-    if (!/^ *$/.test(raw.slice(0, indent))) return null;
-    const match = rootKey.exec(line);
-    if (!match?.[1]) return null;
-    tokens.push({ indent, key: match[1], prefix: match[0], value: line.slice(match[0].length), index });
-  }
-  return tokens;
+/** An assignment field must be a plain root key at column 1 with a single-line scalar value on the same line. */
+function rootEntry(pair: Pair, field: Field, lines: readonly string[], counter: LineCounter): Entry | null {
+  const { key, value } = pair;
+  if (!isScalar(key) || key.type !== 'PLAIN' || !key.range || key.anchor || key.tag) return null;
+  if (!isScalar(value) || !value.range || value.anchor || value.tag) return null;
+  if (!['PLAIN', 'QUOTE_DOUBLE', 'QUOTE_SINGLE'].includes(value.type ?? '')) return null;
+  const at = counter.linePos(key.range[0]);
+  if (at.col !== 1 || counter.linePos(value.range[1]).line !== at.line) return null;
+  const index = at.line - 1;
+  const line = (lines[index] ?? '').replace(/\r?\n$/, '');
+  const match = rootKey.exec(line);
+  if (!match || match[1] !== key.source) return null;
+  return readEntry(field, index, match[0], line.slice(match[0].length));
 }
 
-function scalar(value: string): 'mapping' | 'scalar' | 'invalid' {
-  const text = value.trim();
-  if (!text || text.startsWith('#')) return 'mapping';
-  if (text.startsWith("'") || text.startsWith('"')) return quotedScalar(text);
-  return plainScalar(text);
-}
-
-function quotedScalar(text: string): 'scalar' | 'invalid' {
-  const quote = text.startsWith("'") ? /^'(?:[^']|'')*'(?:[ \t]+#.*)?$/ : /^"[^"\\]*"(?:[ \t]+#.*)?$/;
-  return quote.test(text) ? 'scalar' : 'invalid';
-}
-
-function plainScalar(text: string): 'scalar' | 'invalid' {
-  const plain = text.split(/[ \t]+#/, 1)[0] ?? '';
-  return /^(?:[!&*|>@`{}[\],%]|[-?:](?:[ \t]|$))|:(?:[ \t]|$)/.test(plain) ? 'invalid' : 'scalar';
-}
-
-function mappingLevel(levels: Level[], indent: number, parentAllowsChild: boolean): Level | null {
-  while ((levels.at(-1)?.indent ?? 0) > indent) {
-    levels.pop();
-    if (indent > (levels.at(-1)?.indent ?? 0)) return null;
-  }
-  const parent = levels.at(-1);
-  if (parent?.indent === indent) return parent;
-  if (!parentAllowsChild) return null;
-  const child = { indent, keys: new Set<string>() };
-  levels.push(child);
-  return child;
-}
-
-function assignmentEntries(tokens: MappingLine[]): Entry[] | null {
-  const levels: Level[] = [{ indent: 0, keys: new Set() }];
+/**
+ * A real YAML parser checks the whole document, so lists, flow collections, block scalars and
+ * nested data are accepted when well formed. Only root-level fields we can place exactly are edited.
+ */
+function assignmentEntries(text: string, lines: readonly string[]): Entry[] | null {
+  // Directives and explicit document ends would make appended lines land outside the document.
+  if (/^(?:\.\.\.|%)/m.test(text)) return null;
+  const counter = new LineCounter();
+  const parsed = parseAllDocuments(text, { lineCounter: counter, uniqueKeys: true, strict: true, prettyErrors: false });
+  if (!Array.isArray(parsed) || parsed.length > 1) return null;
+  const doc = parsed[0];
+  if (!doc) return [];
+  if (doc.errors.length || doc.warnings.length) return null;
+  const root = doc.contents;
+  if (root === null) return [];
+  if (!isMap(root) || root.flow || root.anchor || root.tag) return null;
   const entries: Entry[] = [];
-  let parentAllowsChild = false;
-  for (const { indent, key, prefix, value, index } of tokens) {
-    const level = mappingLevel(levels, indent, parentAllowsChild);
-    const field = indent === 0 ? fieldOf(key) : null;
-    const identity = field ?? key;
-    const kind = scalar(value);
-    if (!level || level.keys.has(identity) || kind === 'invalid') return null;
-    level.keys.add(identity);
-    parentAllowsChild = !field && kind === 'mapping';
-    if (field) {
-      const entry = readEntry(field, index, prefix, value);
-      if (!entry) return null;
-      entries.push(entry);
-    }
+  const seen = new Set<Field>();
+  for (const pair of root.items) {
+    const key = pair.key;
+    // Merge keys and non-scalar keys could smuggle in a root project_id the line edit cannot see.
+    if (!isScalar(key) || key.value === '<<') return null;
+    const field = typeof key.value === 'string' ? fieldOf(key.value) : null;
+    if (!field) continue;
+    if (seen.has(field)) return null;
+    seen.add(field);
+    const entry = rootEntry(pair, field, lines, counter);
+    if (!entry) return null;
+    entries.push(entry);
   }
   return entries;
 }
 
-/** Validate every mapping entry, including unchanged nested fields, before exposing editable bytes. */
+/** Validate the whole document, including unchanged nested data, before exposing editable bytes. */
 export function parseAssignmentDocument(input: string): AssignmentDocument | null {
   const bom = input.startsWith('\uFEFF') ? '\uFEFF' : '';
   const text = input.slice(bom.length);
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u2028\u2029\uFEFF]|\r(?!\n)/.test(text)) return null;
-  const tokens = tokenize(text);
-  const entries = tokens && assignmentEntries(tokens);
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const entries = assignmentEntries(text, lines);
   if (!entries) return null;
   const sourceId = entries.find(entry => entry.field === 'project_id');
   const origin = entries.find(entry => entry.field === 'metaproject_origin')?.value ?? null;
   const projectId = sourceId ? parseRemoteProjectId(sourceId.value) : null;
   if ((sourceId || origin) && projectId === null) return null;
-  return { lines: text.match(/[^\n]*\n|[^\n]+$/g) ?? [], entries, origin, projectId, bom };
+  return { lines, entries, origin, projectId, bom };
 }
 
 /** Replace/remove just the two assignment fields, retaining unrelated bytes and comment text. */

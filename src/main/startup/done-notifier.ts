@@ -5,6 +5,7 @@
  * popout that hosts the shell, or else the main window plus a `shell:focus-request` broadcast.
  */
 import type { BrowserWindow, Notification } from 'electron';
+import { noticePlace, type ShellTab } from '@main/notifications/notification-content';
 
 /** Poll cadence of the done notifier, in milliseconds. */
 export const DONE_POLL_INTERVAL_MS = 500;
@@ -30,6 +31,8 @@ export interface DonePlanContext {
   mainFocused: boolean;
   isPopped: (key: string) => boolean;
   projectName: (projectId: number) => string | undefined;
+  /** The shell's tab position and label; omitted or null leaves the tab out. */
+  shellTab?: (projectId: number, shellIndex: number) => ShellTab | null;
 }
 
 /** Collaborators of the running notifier; `pollDone` must already exclude hook-confirmed shells. */
@@ -40,6 +43,7 @@ export interface DoneNotifierDeps {
   popout: (key: string) => BrowserWindow | undefined;
   isPopped: (key: string) => boolean;
   projectName: (projectId: number) => string | undefined;
+  shellTab?: (projectId: number, shellIndex: number) => ShellTab | null;
   notificationClass: typeof Notification;
   broadcast: (channel: string, payload: unknown) => void;
 }
@@ -64,12 +68,13 @@ export function planDoneNotice(d: DoneCommand, ctx: DonePlanContext): DoneNotice
   const projectName = ctx.projectName(d.projectId) ?? `#${d.projectId}`;
   const popped = ctx.isPopped(`${d.projectId}:${d.shellIndex}`);
   if (ctx.mainFocused && !popped) return null;
+  const tab = ctx.shellTab?.(d.projectId, d.shellIndex) ?? null;
   return {
     projectId: d.projectId,
     shellIndex: d.shellIndex,
     popped,
-    title: `${projectName} — shell ${d.shellIndex}`,
-    body: `Command finished in ${formatDoneDuration(d.durationMs)}`,
+    title: `${noticePlace(projectName, tab)} — Command finished · ${formatDoneDuration(d.durationMs)}`,
+    body: tab ? `${tab.label} is ready for your next command` : 'Ready for your next command',
   };
 }
 
@@ -82,7 +87,7 @@ function notifyDone(deps: DoneNotifierDeps): void {
   const done = deps.pollDone();
   if (done.length === 0) return;
   const mainFocused = isMainFocused(deps.focusedWindow(), deps.mainWindow());
-  const ctx: DonePlanContext = { mainFocused, isPopped: deps.isPopped, projectName: deps.projectName };
+  const ctx: DonePlanContext = { mainFocused, isPopped: deps.isPopped, projectName: deps.projectName, shellTab: deps.shellTab };
   for (const d of done) {
     const notice = planDoneNotice(d, ctx);
     if (notice) showDoneNotice(notice, deps);

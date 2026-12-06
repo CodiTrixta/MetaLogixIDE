@@ -34,9 +34,18 @@ import { installClaudeNotifications } from './notifications/install';
 import { installFleetNotices } from './notifications/fleet-notices';
 import { installAgentStatus } from './agent-status/install';
 import { createHookFanout, type HookSource } from './claude-hooks/hook-fanout';
+import { dockIconPath, windowIconOption } from './app-icon';
+import { shellTabOf } from './notifications/shell-tab';
+import { lastReplyText } from './notifications/notification-content';
+import { readFileTail } from './claude-hooks/prompt-cache-tracker';
+import { isClaudeTranscriptPath } from './claude-hooks/hook-event';
 import { installGroupChat, type InstalledGroupChat } from './group-chat/install';
 import { wireActivityLog } from './activity/wire';
 import { rescanRootsAtBoot } from './startup/boot-rescan';
+import { wireRootWatcher } from './startup/wire-root-watcher';
+import { discoverProjects } from './domain/discovery';
+import { pruneMissingProjects } from './domain/prune-missing';
+import { emitProjectsChanged } from './ipc/register';
 import { startDoneNotifier } from './startup/done-notifier';
 import { startReceivers } from './startup/receivers';
 import { installCrashObservability } from './startup/crash-observability';
@@ -262,6 +271,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     backgroundColor: '#00000000',
     ...platformChrome(process.platform, readFrostedGlass().vibrancyMaterial),
     ...(process.platform === 'darwin' ? { trafficLightPosition: MAIN_TRAFFIC_LIGHTS } : {}),
+    ...windowIconOption(process.platform, app.getAppPath()),
     webPreferences: baseWebPreferences(),
   });
   // The preload/renderer can ask for the shared session before loadURL resolves.
@@ -313,6 +323,7 @@ export async function createPopoutWindow(projectId: number, shellIndex: number):
     show: false,
     backgroundColor: '#00000000',
     ...platformChrome(process.platform, readFrostedGlass().vibrancyMaterial),
+    ...windowIconOption(process.platform, app.getAppPath()),
     webPreferences: baseWebPreferences(),
   });
   const query = rendererQuery({
@@ -571,6 +582,19 @@ function trackActivity(services: Services): void {
 }
 
 /** Wires Claude hook events to OS notifications and the project activity log, resolving target windows from this module's state. */
+/** A shell's tab position and label in its project, for notification titles. */
+function notificationShellTab(services: Services, projectId: number, shellIndex: number): ReturnType<typeof shellTabOf> {
+  const rows = services.shells.list();
+  return shellTabOf({ projectId, shellIndex }, services.ptyManager.liveShells(), (p, i) =>
+    rows.find((r) => r.projectId === p && r.shellIndex === i)?.launchArgv);
+}
+
+/** First text of Claude's last reply, read from the tail of a validated transcript path. */
+async function lastClaudeReply(services: Services, transcriptPath: string): Promise<string | null> {
+  if (!isClaudeTranscriptPath(transcriptPath, services.homeDir)) return null;
+  return lastReplyText(await readFileTail(transcriptPath, 256 * 1024));
+}
+
 function installNotifications(services: Services, hooks: HookSource): void {
   installClaudeNotifications({
     hooks,
@@ -595,6 +619,8 @@ function installNotifications(services: Services, hooks: HookSource): void {
       shellIndex: shell.shellIndex,
       projectName: services.projects.get(shell.projectId)?.name.slice(0, 200) ?? null,
     }) ?? false,
+    shellTab: (shell) => notificationShellTab(services, shell.projectId, shell.shellIndex),
+    lastReply: (path) => lastClaudeReply(services, path),
   });
   wireActivityLog({
     hooks,
@@ -755,6 +781,7 @@ function startCommandDoneNotifier(services: Services): NodeJS.Timeout {
     popout: (key) => popoutWindows.get(key),
     isPopped: (key) => popoutWindows.has(key),
     projectName: (projectId) => services.projects.get(projectId)?.name,
+    shellTab: (projectId, shellIndex) => notificationShellTab(services, projectId, shellIndex),
     notificationClass: Notification,
     broadcast,
   });
@@ -789,6 +816,8 @@ function stopOnQuit(services: Services, donePoll: NodeJS.Timeout, agentStatus: R
  * Claude notifications, agent chat reconciler, main window, done notifier, ports fan-out, quit teardown.
  */
 async function startApp(): Promise<void> {
+  // Dev runs on macOS show Electron's dock icon; packaged apps use build/icon.icns (METAI-14).
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(dockIconPath(app.getAppPath()));
   await adoptLoginShellPath();
   scanArgvForFiles(process.argv);
   registerWindowsAppId();
@@ -798,11 +827,31 @@ async function startApp(): Promise<void> {
   const agentStatus = attachAgentStatus(services);
   // The hook receiver holds ONE listener: fan it out once, for notifications and group chats.
   const hooks = createHookFanout(services.hookReceiver);
+  // Status bar prompt cache timer (METAI-13): learn each shell's transcript, nudge the UI after a turn.
+  hooks.onHook((hook) => {
+    if (services.promptCache?.observe(hook)) broadcast('claude:prompt-cache-changed', { ...hook.shell });
+  });
   const groupChat = installGroupChat({ services, hooks, broadcast });
   await rescanRootsAtBoot(services);
   bindWindowSettings(services);
   attachKeepAwake(services);
   registerMainIpc(services);
+  // A folder created outside MetaIDE (Explorer, Finder, a plain shell,
+  // a git clone into a watched root) should surface in the Projects
+  // view by itself, without a manual Rescan. This bridges the
+  // long-dormant RootWatcher events to discovery + broadcast.
+  wireRootWatcher({
+    watcher: services.watcher,
+    roots: () => services.roots.list(),
+    settings: services.settings,
+    upsert: (rootId, path, name) => services.projects.upsert(rootId, path, name),
+    discoverProjects,
+    prune: (root) => pruneMissingProjects({
+      projects: services.projects,
+      hasLiveShell: (projectId) => services.ptyManager.liveShells().some((shell) => shell.projectId === projectId),
+    }, root),
+    broadcast: emitProjectsChanged,
+  });
   metaprojectLifecycle.start();
   // metafile:// serves project files to the renderer's sandboxed HTML
   // preview iframe; bridge to the live projects repo so renamed/removed

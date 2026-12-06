@@ -6,8 +6,9 @@ import { harnessOf, HARNESS_LABEL, type AgentHarness } from './agent-harness';
  * ("claude" → "Claude"). No command at all falls back to "Shell N".
  */
 export function shellLaunchName(argv: readonly string[] | null | undefined, shellIndex: number): string {
-  const base = (argv?.[0] ?? '').replace(/.*\//, '');
-  if (base === '$SHELL' || /^(zsh|bash|sh|fish)$/.test(base)) return 'Terminal';
+  // Last path segment on either separator, without a Windows launcher extension (claude.cmd → claude).
+  const base = (argv?.[0] ?? '').replace(/.*[\\/]/, '').replace(/\.(cmd|exe|bat|ps1)$/i, '');
+  if (base === '$SHELL' || /^(zsh|bash|sh|fish|powershell|pwsh|cmd)$/i.test(base)) return 'Terminal';
   return base ? base[0]!.toUpperCase() + base.slice(1) : `Shell ${shellIndex}`;
 }
 

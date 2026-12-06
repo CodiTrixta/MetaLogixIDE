@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["node", "vitest/globals"] },
+  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["node", "vitest/globals", "electron-vite/node"] },
   "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "src/renderer/terminal/ghostty-assets.d.ts", "tests/unit/**/*"]
 }

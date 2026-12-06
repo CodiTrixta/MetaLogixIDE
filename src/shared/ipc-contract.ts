@@ -1,3 +1,4 @@
+import type { PromptCacheStatus } from './prompt-cache';
 import type { Project, Root, AliveShellSummary, SettingsMap } from './types';
 import type { ClaudePermissionMode } from './claude-permission-mode';
 import type { ChromeFrostLevel, TerminalFrostMode, VibrancyMaterial } from './frosted-glass';
@@ -15,6 +16,7 @@ import type { FleetEntry, P2PSettings, P2PSettingsView } from './p2p-contract';
 import type { EngineStatus, GroupView, HeadlessEngine } from './group-chat';
 import type { StatAppFileResult, UploadProgressEvent, UploadRequest, UploadResult } from './remote-upload-contract';
 import type { MetaprojectEvents, MetaprojectIpc } from './metaproject-contract';
+import type { BranchOption, LossSummary, CreateResult, CreateWorktreeRequest, OpenResult, RemovePreview, RemoveResult, SizeResult, SizeTarget, WorktreeListResult } from './worktree-types';
 
 /**
  * Single-character git status codes we bubble up. The two-position
@@ -74,7 +76,9 @@ export interface IpcContract extends MetaprojectIpc {
   'projects:rename':        { request: { id: number; newName: string; killShells?: boolean }; response: { project: Project } };
 
   // shells
-  'shells:launch':      { request: { projectId: number; forceFirst?: boolean }; response: { shellIndex: number } };
+  // `reuseLive`: opening a project. If any of its shells is still alive, start nothing and return the
+  // lowest live index, so a Claude tab the user closed does not respawn when they come back.
+  'shells:launch':      { request: { projectId: number; forceFirst?: boolean; reuseLive?: boolean }; response: { shellIndex: number } };
   // Spawn a plain login shell (user's $SHELL, or /bin/zsh) at the project's
   // cwd. Auto-picks the next unused shellIndex. Used by the "New Terminal"
   // button and the ⌘T shortcut for ad-hoc shells alongside the Claude one.
@@ -145,8 +149,8 @@ export interface IpcContract extends MetaprojectIpc {
         shellIndex: number;
         projectName: string;
         pid: number;
-        cpuPercent: number;   // 0..~100+, from ps
-        memMB: number;        // resident set, MB
+        cpuPercent: number | null;   // % of one core (0..~100+); null until measurable (Windows: second sample)
+        memMB: number | null;        // resident / working set, MB; null when the process couldn't be sampled
         uptimeMs: number;
         idleMs: number;       // ms since last pty:data event
         launchName: string;   // e.g. "Claude", "Terminal"
@@ -354,6 +358,22 @@ export interface IpcContract extends MetaprojectIpc {
   'git:commit':      { request: { projectId: number; message: string }; response: { ok: true } };
   'git:push':        { request: { projectId: number }; response: { ok: true; output: string } };
   'git:pull':        { request: { projectId: number }; response: { ok: true; output: string } };
+  // Worktrees section of the git panel (local projects only). Expected failures are result values.
+  'git:worktrees-list':           { request: { projectId: number }; response: WorktreeListResult };
+  'git:worktrees-branches':       { request: { projectId: number }; response: { branches: BranchOption[] } };
+  /** Counts one size off the main thread. `ticket` groups a panel's requests so they can be cancelled together. */
+  'git:worktrees-size':           { request: { projectId: number; target: SizeTarget; ticket: string }; response: SizeResult };
+  'git:worktrees-size-cancel':    { request: { ticket: string }; response: { cancelled: number } };
+  /** Searches the folder for nested repositories off the main thread; `ticket` lets `git:worktrees-size-cancel` stop it when the dialog closes. */
+  'git:worktrees-remove-preview': { request: { projectId: number; path: string; ticket: string }; response: RemovePreview | { kind: 'stale' } };
+  /**
+   * `acknowledgedLoss` is the loss the user confirmed in the dialog's second, explicit step, or null from
+   * the first step. Main removes only when the loss it finds at confirm time is no larger than this.
+   * `acknowledgedUnscanned` is true only from the step that warns the nested-repository search did not finish.
+   */
+  'git:worktrees-remove':         { request: { projectId: number; path: string; acknowledgedLoss: LossSummary | null; acknowledgedUnscanned: boolean }; response: RemoveResult };
+  'git:worktrees-open':           { request: { projectId: number; path: string }; response: OpenResult };
+  'git:worktrees-create':         { request: CreateWorktreeRequest; response: CreateResult };
 
   // dialogs
   'dialogs:pick-directory': { request: undefined; response: { path: string | null } };
@@ -428,6 +448,12 @@ export interface IpcContract extends MetaprojectIpc {
   'app:get-log-path':       { request: undefined; response: { path: string } };
   /** Returns the app version (`app.getVersion()`) for the status-bar footer / About dialog. */
   'app:get-version':        { request: undefined; response: { version: string } };
+  /**
+   * Prompt cache status of one Claude shell for the status bar timer (METAI-13): when its last
+   * cached API request happened, the cache TTL, and how many tokens are cached. null when unknown
+   * (not Claude, no hook event yet, or no cached reply in the transcript).
+   */
+  'claude:prompt-cache':    { request: { projectId: number; shellIndex: number }; response: { status: PromptCacheStatus | null } };
   /** Reveals the log file in Finder / File Explorer. */
   'app:reveal-log-file':    { request: undefined; response: { ok: true } };
   /**
@@ -642,6 +668,8 @@ export interface IpcEvents extends MetaprojectEvents {
   'ports:changed':          { projectId: number; shellIndex: number; ports: number[] };
   /** An agent shell changed state; emitted after screen observation. */
   'agent-state:changed': AgentShellStateEntry;
+  /** A Claude shell's turn ended or session started, so its prompt cache status may have changed. */
+  'claude:prompt-cache-changed': { projectId: number; shellIndex: number };
   /**
    * Fired when the user clicks an OS notification for a live shell — the
    * generic "command finished" one or a Claude "needs input" / "finished"

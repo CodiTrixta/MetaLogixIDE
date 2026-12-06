@@ -98,7 +98,11 @@ async function loadBoard(contents: WebContents, canonical: string, origin: Metap
     await contents.loadURL(target.href);
     if (state.closed) return failure('stale');
     if (state.outcome) return failure(state.outcome);
-    if (!acceptedBoard(URL.parse(contents.getURL()), target)) return failure('not-found');
+    if (!acceptedBoard(URL.parse(contents.getURL()), target)) {
+      const landed = URL.parse(contents.getURL());
+      console.warn('[metaproject:board] failed', { reason: 'not-found', via: 'landing', landed: landed ? `${landed.origin}${landed.pathname}` : null });
+      return failure('not-found');
+    }
     state.initial = false;
     return ok(undefined);
   } catch { return failure(state.outcome ?? (state.closed ? 'stale' : 'network')); }

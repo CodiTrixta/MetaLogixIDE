@@ -52,6 +52,11 @@ export class ProjectsRepo {
     return (this.db.prepare('SELECT * FROM projects WHERE root_id = ?').all(rootId) as Row[]).map(toProject);
   }
 
+  /** Every project of every root, hidden ones included, oldest first. */
+  listAll(): Project[] {
+    return (this.db.prepare('SELECT * FROM projects ORDER BY id').all() as Row[]).map(toProject);
+  }
+
   /** Deletes the row; the schema cascades to its shells, recents and prompts. */
   remove(id: number): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);

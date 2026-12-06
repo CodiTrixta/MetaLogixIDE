@@ -43,7 +43,7 @@ export type AppShortcutActionFn = (e: ShortcutKeyLike, platform: ShortcutPlatfor
 export type ShortcutPredicateFn = (e: ShortcutKeyLike, platform: ShortcutPlatform) => boolean;
 
 /** Who handles a key pressed while a terminal is focused. */
-export type TerminalKeyRoute = 'shell' | 'app' | 'copy' | 'paste' | 'default' | 'copy-or-shell';
+export type TerminalKeyRoute = 'shell' | 'app' | 'copy' | 'paste' | 'default' | 'copy-or-shell' | 'newline';
 export type RouteTerminalKeyFn = (e: ShortcutKeyLike, platform: ShortcutPlatform) => TerminalKeyRoute;
 
 export type TerminalTabAction = 'find' | 'zoom-in' | 'zoom-out' | 'zoom-reset';
@@ -61,6 +61,13 @@ export interface TerminalKeyHandlerDeps {
   readClipboard(): Promise<string>;
   paste(text: string): void;
   onClipboardError(op: 'copy' | 'paste', err: unknown): void;
+  /**
+   * Write raw bytes directly to the PTY, bypassing the terminal engine.
+   * Used for synthesising sequences the engine wouldn't otherwise send,
+   * e.g. ESC+CR for Shift+Enter so a TUI reads it as "insert newline"
+   * instead of "submit".
+   */
+  writeToPty(data: string): void;
 }
 
 /** xterm custom key-event handler: returning `false` makes xterm skip the key. */
