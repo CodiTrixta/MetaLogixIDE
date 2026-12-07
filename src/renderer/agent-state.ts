@@ -4,6 +4,8 @@ import type { AgentKind, AgentShellStateEntry, AgentState } from '@shared/agent-
 export interface ShellAgentState {
   readonly agent: AgentKind | null;
   readonly state: AgentState;
+  /** The agent's own session name, when it has one; absent otherwise. */
+  readonly sessionName?: string;
 }
 
 export type AgentStateMap = ReadonlyMap<string, ShellAgentState>;
@@ -81,12 +83,7 @@ export function applySnapshot(
     if (entry.agent === null) continue;
     const key = keyFor(entry.projectId, entry.shellIndex);
     const current = previous.get(key);
-    next.set(
-      key,
-      current?.agent === entry.agent && current.state === entry.state
-        ? current
-        : { agent: entry.agent, state: entry.state },
-    );
+    next.set(key, current && sameShell(current, entry) ? current : shellOf(entry));
   }
   return next;
 }
@@ -96,11 +93,25 @@ export function applyDelta(map: AgentStateMap, entry: AgentShellStateEntry): Age
   const key = keyFor(entry.projectId, entry.shellIndex);
   const current = map.get(key);
   if (entry.agent === null && current === undefined) return map;
-  if (entry.agent === current?.agent && entry.state === current.state) return map;
+  if (current && sameShell(current, entry)) return map;
   const next = new Map(map);
   if (entry.agent === null) next.delete(key);
-  else next.set(key, { agent: entry.agent, state: entry.state });
+  else next.set(key, shellOf(entry));
   return next;
+}
+
+function sameShell(current: ShellAgentState, entry: AgentShellStateEntry): boolean {
+  return (
+    current.agent === entry.agent &&
+    current.state === entry.state &&
+    current.sessionName === (entry.sessionName || undefined)
+  );
+}
+
+function shellOf(entry: AgentShellStateEntry): ShellAgentState {
+  return entry.sessionName
+    ? { agent: entry.agent, state: entry.state, sessionName: entry.sessionName }
+    : { agent: entry.agent, state: entry.state };
 }
 
 /** Accepts only the three agent-state literals; anything else a peer sends (missing, malformed, hostile) becomes null. */

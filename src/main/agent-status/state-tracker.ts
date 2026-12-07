@@ -2,6 +2,7 @@
 import type { AgentKind, AgentShellStateEntry, AgentState } from '@shared/agent-state';
 import type { ShellKey } from '@main/claude-hooks/session-registry';
 import { classifyAgentScreen } from './agent-screen';
+import { agentSessionName } from './session-name';
 
 /** Immutable identity emitted after each PTY spawn, before its first status observation. */
 export interface SpawnIdentity extends ShellKey {
@@ -23,6 +24,7 @@ interface Entry {
   identity: SpawnIdentity;
   agent: AgentKind | null;
   state: AgentState;
+  sessionName: string | null;
   unavailable: boolean;
 }
 const key = (shell: ShellKey): string => `${shell.projectId}:${shell.shellIndex}`;
@@ -43,14 +45,15 @@ export class AgentStatusTracker {
   /** Replaces one shell's identity; a respawn starts idle even when PID is reused. */
   spawn(identity: SpawnIdentity): void {
     const existing = this.entries.get(key(identity));
-    if (existing) this.publish(identity, null, 'idle');
+    if (existing) this.publish(identity, null, 'idle', null);
     this.entries.set(key(identity), {
       identity,
       agent: identity.agent,
       state: 'idle',
+      sessionName: null,
       unavailable: identity.agent !== null || this.platform !== 'win32',
     });
-    if (identity.agent) this.publish(identity, identity.agent, 'idle');
+    if (identity.agent) this.publish(identity, identity.agent, 'idle', null);
   }
 
   /** Removes only the exiting generation and clears the former renderer identity. */
@@ -58,19 +61,16 @@ export class AgentStatusTracker {
     const existing = this.entries.get(key(identity));
     if (!existing || existing.identity.generation !== identity.generation) return;
     this.entries.delete(key(identity));
-    this.publish(identity, null, 'idle');
+    this.publish(identity, null, 'idle', null);
   }
 
   /** Reads a current snapshot including recognized idle shells. */
   list(): AgentShellStateEntry[] {
     return [...this.entries.values()]
       .filter((entry) => entry.agent !== null && this.current(entry))
-      .map(({ identity, agent, state }) => ({
-        projectId: identity.projectId,
-        shellIndex: identity.shellIndex,
-        agent,
-        state,
-      }));
+      .map(({ identity, agent, state, sessionName }) =>
+        entryOf(identity, agent, state, agent ? sessionName : null),
+      );
   }
 
   /** Reads one current PTY generation without interpreting a failed sampler as idle. */
@@ -121,6 +121,7 @@ export class AgentStatusTracker {
     }
     if (!this.current(entry)) return;
     let state: AgentState = 'idle';
+    let sessionName: string | null = null;
     if (agent) {
       try {
         const { rows, title } = await this.pty.liveStatus(
@@ -128,6 +129,7 @@ export class AgentStatusTracker {
           entry.identity.shellIndex,
         );
         state = classifyAgentScreen(agent, rows, title);
+        sessionName = agentSessionName(agent, title);
       } catch {
         console.warn('[agent-status] screen sample unavailable');
         unavailable = true;
@@ -135,7 +137,8 @@ export class AgentStatusTracker {
     }
     if (!this.current(entry)) return;
     entry.unavailable = unavailable;
-    this.set(entry, agent, state);
+    // A failed sample keeps the last name rather than flashing back to the default label.
+    this.set(entry, agent, state, unavailable && agent ? entry.sessionName : sessionName);
   }
 
   private current(entry: Entry): boolean {
@@ -146,15 +149,42 @@ export class AgentStatusTracker {
     );
   }
 
-  private set(entry: Entry, agent: AgentKind | null, state: AgentState): void {
-    if (entry.agent === agent && entry.state === state) return;
+  private set(
+    entry: Entry,
+    agent: AgentKind | null,
+    state: AgentState,
+    sessionName: string | null,
+  ): void {
+    if (entry.agent === agent && entry.state === state && entry.sessionName === sessionName) return;
     entry.agent = agent;
     entry.state = state;
-    this.publish(entry.identity, agent, state);
+    entry.sessionName = sessionName;
+    this.publish(entry.identity, agent, state, sessionName);
   }
 
-  private publish(shell: ShellKey, agent: AgentKind | null, state: AgentState): void {
-    const entry = { projectId: shell.projectId, shellIndex: shell.shellIndex, agent, state };
+  private publish(
+    shell: ShellKey,
+    agent: AgentKind | null,
+    state: AgentState,
+    sessionName: string | null,
+  ): void {
+    const entry = entryOf(shell, agent, state, sessionName);
     for (const listener of this.listeners) listener(entry);
   }
+}
+
+/** The public entry; `sessionName` is present only when the agent has one. */
+function entryOf(
+  shell: ShellKey,
+  agent: AgentKind | null,
+  state: AgentState,
+  sessionName: string | null,
+): AgentShellStateEntry {
+  return {
+    projectId: shell.projectId,
+    shellIndex: shell.shellIndex,
+    agent,
+    state,
+    ...(sessionName ? { sessionName } : {}),
+  };
 }

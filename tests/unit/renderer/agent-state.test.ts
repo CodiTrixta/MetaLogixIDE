@@ -386,3 +386,25 @@ describe('machineAgentState (machine switcher AC34)', () => {
     expect(machineAgentState(new Set(['busy'] as const).values())).toBe('busy');
   });
 });
+
+describe('agent session names on shells (METAI-22)', () => {
+  it('stores a session name, updates it on change and drops it when the agent loses it', () => {
+    let map = applySnapshot([{ ...claudeBusy, sessionName: 'Fix PR conflicts' }]);
+    expect(shellStateOf(map, 1, 0)).toEqual({ agent: 'claude', state: 'busy', sessionName: 'Fix PR conflicts' });
+    const same = applyDelta(map, { ...claudeBusy, sessionName: 'Fix PR conflicts' });
+    expect(same).toBe(map);
+    map = applyDelta(map, { ...claudeBusy, sessionName: 'Rebuild installer' });
+    expect(shellStateOf(map, 1, 0).sessionName).toBe('Rebuild installer');
+    map = applyDelta(map, claudeBusy);
+    expect(shellStateOf(map, 1, 0)).toEqual({ agent: 'claude', state: 'busy' });
+    expect('sessionName' in shellStateOf(map, 1, 0)).toBe(false);
+  });
+
+  it('reuses the previous shell object on a snapshot when nothing changed', () => {
+    const first = applySnapshot([{ ...claudeBusy, sessionName: 'Fix PR conflicts' }]);
+    const second = applySnapshot([{ ...claudeBusy, sessionName: 'Fix PR conflicts' }], first);
+    expect(second.get(keyFor(1, 0))).toBe(first.get(keyFor(1, 0)));
+    const renamed = applySnapshot([{ ...claudeBusy, sessionName: 'Other' }], first);
+    expect(renamed.get(keyFor(1, 0))).not.toBe(first.get(keyFor(1, 0)));
+  });
+});

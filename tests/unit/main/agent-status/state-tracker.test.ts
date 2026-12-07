@@ -42,6 +42,55 @@ describe('Agent status transitions', () => {
     expect(tracker.list()[0]?.state).toBe('idle');
   });
 
+  it('publishes the session name from the title, keeps it while working and drops it for default titles (METAI-22)', async () => {
+    let title = '✳ Claude Code';
+    const seen: Array<string | undefined> = [];
+    const liveShell = () => ({ pid: 10, generation: 'g1', agent: 'claude' as const });
+    const tracker = new AgentStatusTracker(
+      { liveShell, liveStatus: async () => ({ rows: ['❯ '], title }) },
+      async () => null,
+    );
+    tracker.onChange((entry) => seen.push(entry.sessionName));
+    tracker.spawn(identity);
+    await tracker.refresh();
+    expect(tracker.list()[0]?.sessionName).toBeUndefined();
+    title = '✳ Fix PR conflicts';
+    await tracker.refresh();
+    expect(tracker.list()).toEqual([{ ...shell, agent: 'claude', state: 'idle', sessionName: 'Fix PR conflicts' }]);
+    title = '◐ Fix PR conflicts';
+    await tracker.refresh();
+    expect(tracker.list()[0]).toEqual({ ...shell, agent: 'claude', state: 'busy', sessionName: 'Fix PR conflicts' });
+    title = '✳ Fix PR conflicts';
+    await tracker.refresh();
+    await tracker.refresh();
+    expect(seen.filter((n) => n === 'Fix PR conflicts')).toHaveLength(3); // named idle, busy, idle: no duplicates
+    title = '✳ Claude Code';
+    await tracker.refresh();
+    expect(tracker.list()[0]?.sessionName).toBeUndefined();
+    tracker.exit(identity);
+    expect(seen.at(-1)).toBeUndefined();
+  });
+
+  it('keeps the last session name when a screen sample fails', async () => {
+    let fail = false;
+    const liveShell = () => ({ pid: 10, generation: 'g1', agent: 'claude' as const });
+    const tracker = new AgentStatusTracker(
+      {
+        liveShell,
+        liveStatus: async () => {
+          if (fail) throw new Error('gone');
+          return { rows: ['❯ '], title: '✳ Rebuild installer' };
+        },
+      },
+      async () => null,
+    );
+    tracker.spawn(identity);
+    await tracker.refresh();
+    fail = true;
+    await tracker.refresh();
+    expect(tracker.list()[0]?.sessionName).toBe('Rebuild installer');
+  });
+
   it('manual Windows remains idle and replaced generations reject old reports', async () => {
     const observed = vi.fn(async (): Promise<AgentKind | null> => 'claude');
     let generation = 'g1';

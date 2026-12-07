@@ -11,6 +11,8 @@ export interface AgentShellStateEntry {
   readonly shellIndex: number;
   readonly agent: AgentKind | null;
   readonly state: AgentState;
+  /** The agent's own session name (from its terminal title), when it has one; shown on the shell tab. */
+  readonly sessionName?: string;
 }
 
 /** Labels for an individual shell; aggregate labels intentionally omit agent identity. */

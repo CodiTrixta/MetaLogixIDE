@@ -11,7 +11,7 @@ interface Actions {
 }
 
 interface Props {
-  label: string;
+  label: ReactNode;
   path: string;
   focused: boolean;
   dot: ReactNode;

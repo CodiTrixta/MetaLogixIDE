@@ -20,6 +20,9 @@ vi.mock('@renderer/api', () => ({
   },
 }));
 vi.mock('@renderer/components/ShellTabDot', () => ({ ShellTabDot: () => null }));
+vi.mock('@renderer/components/ShellSessionLabel', () => ({
+  ShellSessionLabel: ({ fallback, className }: { fallback: string; className?: string }) => <span className={className}>{fallback}</span>,
+}));
 
 type TabsProps = ComponentProps<typeof ShellTabsBar>;
 

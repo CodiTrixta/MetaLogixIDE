@@ -101,6 +101,7 @@ import { WorkspaceDestinations } from './components/WorkspaceDestinations';
 import { ShellTabDot } from './components/ShellTabDot';
 import { SPLIT_RATIO_DEFAULT, sanitizeRatio } from './split-ratio';
 import { shellChipLabel, stripShells } from './shell-label';
+import { ShellSessionLabel } from './components/ShellSessionLabel';
 import { useFrostedGlassAttributes } from './hooks/useFrostedGlassAttributes';
 import { useExternalDragGuard } from './hooks/useExternalDragGuard';
 import { isPrimaryVisible } from './unload-session';
@@ -968,7 +969,13 @@ function MainApp() {
   function splitPane(projectId: number, index: number) {
     return {
       index,
-      label: shellChipLabel(projectShells, index) || shellChipLabel(allProjectShells, index),
+      label: (
+        <ShellSessionLabel
+          projectId={projectId}
+          shellIndex={index}
+          fallback={shellChipLabel(projectShells, index) || shellChipLabel(allProjectShells, index)}
+        />
+      ),
       dot: <ShellTabDot projectId={projectId} shellIndex={index} isActive={index === activeShellIndex} />,
       popped: isPopped(projectId, index),
     };
