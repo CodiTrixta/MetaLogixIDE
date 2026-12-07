@@ -377,6 +377,9 @@ function handleLine(line) {
   if (!line.startsWith('/status-') || line === '/status-history') currentStatus = null;
   if (line === '/status-ready') {
     statusScreen('ready');
+  } else if (line.startsWith('/title ')) {
+    // Sets the terminal title the way Claude Code names its session (OSC 0), e.g. "/title ✳ Fix PR conflicts".
+    process.stdout.write(`\x1b]0;${line.slice(7)}\x07> `);
   } else if (line === '/status-title-work') {
     statusScreen('titleWork');
   } else if (line === '/status-modern-work') {

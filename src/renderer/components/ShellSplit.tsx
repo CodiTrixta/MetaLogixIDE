@@ -13,7 +13,7 @@ import { SPLIT_TESTIDS } from '../split-copy';
 /** One pane's shell: its index, chip label, status-dot node, and whether it runs in a popout window. */
 export interface SplitPane {
   index: number;
-  label: string;
+  label: ReactNode;
   dot: ReactNode;
   popped: boolean;
 }
