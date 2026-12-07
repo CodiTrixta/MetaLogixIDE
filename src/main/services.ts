@@ -15,6 +15,9 @@ import { ClaudeHookReceiver } from './claude-hooks/receiver';
 import { PromptCacheTracker } from './claude-hooks/prompt-cache-tracker';
 import { ClaudeHookRuntime } from './claude-hooks/runtime';
 import { createLaunchDecorator } from './claude-hooks/launch-decorator';
+import { createBusDecorator } from './agent-bus/bus-decorator';
+import { createAgentChatPolicy, type AgentChatPolicy } from './agent-chat/policy';
+import { rewriteShellLaunch } from './agent-bus/shell-integration/shell-launch';
 import { ViewedShells } from './notifications/viewed-shells';
 import { RemoteViewing } from './notifications/fleet-notices';
 import { ActivityTracker, NoticeRouter } from './notifications/notice-router';
@@ -81,16 +84,22 @@ export interface Services {
   p2p?: P2PServices;
   /** Agent chat bus; attached once broadcast is available (post-window setup). */
   chat?: ChatService;
+  /** Whether agent chat runs for a project (IDE switch + project choice, read live). */
+  agentChat: AgentChatPolicy;
   /** Live roster snapshot for `chat:roster` IPC — set alongside `chat`. */
   chatRoster?: () => import('./chat/roster').RosterRow[];
   /** Canonical self device name (the one `buildRoster` tags local rows with). */
   selfDevice?: string;
-  /** Tails `.metaide/chat-outbox.jsonl` in every project and routes new lines through `chat.append`. */
+  /** Tails `.metaide/chat-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts) and routes new lines through `chat.append`. */
   chatOutbox?: import('./chat/outbox-watcher').OutboxWatcher;
-  /** Tails `.metaide/intent-outbox.jsonl` in every project; drives the
+  /** Tails `.metaide/intent-outbox.jsonl` in every project whose agent chat is on (see agent-chat/reconciler.ts); drives the
    *  "what each agent is doing" badge in the renderer. */
   intent?: import('./chat/intent-watcher').IntentWatcher;
   feedback?: import('./feedback/outbox-watcher').FeedbackWatcher;
+  /** One limiter for agent feedback, shared by the outbox watcher and the bus's `report_issue` tool. */
+  feedbackLimiter?: import('./feedback/rate-limit').RateLimiter;
+  /** Loopback MCP service for agents; attached by `installAgentBus`, absent while it is down. */
+  agentBus?: import('./agent-bus/contract').AgentBusHandle;
   /** safeStorage-backed credential store; attached in createServices once `app` is ready. */
   credentialStore: CredentialStore | null;
   /** Dependencies of the Git panel's Worktrees section: git runners, repos, and the one size pool. */
@@ -123,12 +132,18 @@ function lastOutputAt(ptyManager: PtyManager, shell: ShellKey): number | null {
 }
 
 /** The PTY manager, with every spawn decorated by the Claude hook launch decorator. */
-function buildPtyManager(sessions: SessionRegistry, hookRuntime: ClaudeHookRuntime): PtyManager {
+/** PTY manager whose spawns pass the Claude `--settings` decorator, then the agent bus decorator. */
+function buildPtyManager(
+  sessions: SessionRegistry,
+  hookRuntime: ClaudeHookRuntime,
+  busDecorator: ReturnType<typeof createBusDecorator>,
+): PtyManager {
   const claudeDecorator = createLaunchDecorator({
     sessions, settingsPath: () => hookRuntime.settingsPath(), forwarderEnv: () => hookRuntime.forwarderEnv(),
   });
   return new PtyManager({
-    spawnDecorator: (projectId, shellIndex, launch) => claudeDecorator(projectId, shellIndex, launch),
+    spawnDecorator: (projectId, shellIndex, launch) =>
+      busDecorator(projectId, shellIndex, claudeDecorator(projectId, shellIndex, launch)),
   });
 }
 
@@ -170,7 +185,16 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     receiver: hookReceiver, homeDir: home,
     forwarderPath: opts.hookForwarderPath ?? resolve('resources/claude-hooks/forward.cjs'),
   });
-  const ptyManager = buildPtyManager(hookSessions, hookRuntime);
+  // The agent bus starts after services exist; its handle is read late from `services.agentBus`.
+  let busHandle: () => import('./agent-bus/contract').AgentBusHandle | null = () => null;
+  const agentChat = createAgentChatPolicy({ settings, projects });
+  const busDecorator = createBusDecorator({
+    handle: () => busHandle(),
+    chatEnabled: (projectId) => agentChat.isEnabled(projectId),
+    shellIntegrationEnabled: () => settings.get('agent_bus_shell_integration'),
+    rewriteShell: rewriteShellLaunch,
+  });
+  const ptyManager = buildPtyManager(hookSessions, hookRuntime, busDecorator);
   const watcher = new RootWatcher({ cap: settings.get('max_watched_paths') });
   const hookHistory = new ClaudeHookHistory({
     sessions: hookSessions,
@@ -184,7 +208,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     now: () => new Date(),
     uid,
   });
-  return {
+  const services: Services = {
     db, roots, projects, shells, settings, prompts, ptyManager, watcher,
     hookSessions, hookReceiver, hookRuntime, hookHistory, agentStatus: null,
     promptCache: new PromptCacheTracker({ homeDir: home, isLive: (shell) => hookSessions.currentId(shell) !== null }), groupChat: null,
@@ -192,7 +216,9 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     noticeRouter: new NoticeRouter({ localIdleMs: () => activity.idleMs(Date.now()), now: () => Date.now() }),
     dropStaging, clipboardImage: createClipboardImage(), listMise: listMiseTasks, keepAwake: null,
     homeDir: home, migrationsDir,
-    credentialStore: null,
+    credentialStore: null, agentChat,
     worktrees: buildWorktreeDeps(db, projects, roots, ptyManager),
   };
+  busHandle = () => services.agentBus ?? null;
+  return services;
 }

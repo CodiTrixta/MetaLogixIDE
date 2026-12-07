@@ -14,7 +14,7 @@ Built on Electron 43, React 18, and TypeScript. The desktop app requires macOS 1
 - Multi-tab shells per project, each running Claude, OpenAI Codex or
   opencode, or a custom command you save per-project. Agent shells resume
   their last session in the project when reopened.
-- On desktop, Settings → General → Terminal lets you choose xterm.js
+- On desktop, Settings → Terminal lets you choose xterm.js
   (the default) or Ghostty (WASM). The choice applies when you open or
   reopen a terminal view. If Ghostty fails, the view falls back to
   xterm.js without restarting the shell.
@@ -24,8 +24,13 @@ Built on Electron 43, React 18, and TypeScript. The desktop app requires macOS 1
   appended to `<project>/.metaide/activity.jsonl` so multiple shells on
   one project see each other's work in a single live timeline. Tail it
   from any terminal with `tail -f .metaide/activity.jsonl`. On by default;
-  turn it off with Settings > General > Workspace > "Record agent activity",
+  turn it off with Settings > Agents > "Record agent activity",
   which stops new log lines and hides the Activity tab (existing logs are kept).
+- Chat tools for agents: Claude Code, Codex and opencode in a metaIDE shell
+  get four tools (send chat, set status, report a bug or idea, read chat)
+  from a local service. metaIDE does not write into `CLAUDE.md` or
+  `AGENTS.md`. Agents typed by hand get the tools in zsh and bash on macOS
+  and Linux. See [docs/agent-bus.md](docs/agent-bus.md).
 
 ### Rich file viewers
 - Markdown editor + preview with `⌘+` / `⌘-` / `⌘0` zoom and
@@ -112,6 +117,7 @@ notarize the artifacts.
 src/
 ├── main/                  # Electron main process
 │   ├── activity/          # Shared agent-memory log (hooks → .metaide/activity.jsonl)
+│   ├── agent-bus/         # Loopback MCP service: chat tools for agents in metaIDE shells
 │   ├── agent-status/      # Agent-state tracker (idle/thinking/needs-input)
 │   ├── claude-hooks/      # Loopback receiver for Claude Code's `http` hooks
 │   ├── db/                # better-sqlite3 handle + migrations

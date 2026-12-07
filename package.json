@@ -50,6 +50,7 @@
       "resources/icon.png",
       "resources/icon.ico",
       "resources/claude-hooks/**/*",
+      "resources/themes/**/*",
       "migrations/**/*",
       "package.json",
       "!**/node_modules/*/{CHANGELOG.md,README.md,readme.md,test,__tests__,tests,powered-test,example,examples,*.d.ts,tsconfig*.json}",
@@ -149,6 +150,7 @@
     }
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@xterm/addon-fit": "^0.11.0",

@@ -28,6 +28,7 @@ import { createDropStaging } from '../../drops/staging';
 import { createUploadQuota } from '../uploads';
 import { MAX_RPC_FRAME_BYTES, RpcError } from '../rpc';
 import { UPLOAD_CHUNK_MAX_B64_CHARS } from '../../../shared/remote-upload-contract';
+import { createAgentChatPolicy } from '../../agent-chat/policy';
 
 const MOCK = resolve(__dirname, '../../../../scripts/mock-claude.mjs');
 const migrationsDir = resolve(__dirname, '../../../../migrations');
@@ -50,6 +51,8 @@ function setup(extra: {
   events?: { aliveShellsChanged(): void; projectsChanged(): void };
   desktopWorkspaceAllowed?: boolean | (() => boolean);
   workspaceDiagnosticPaths?: HubOptions['workspaceDiagnosticPaths'];
+  chat?: unknown;
+  agentChat?: unknown;
 } = {}) {
   const [ta, tb] = pairedTransports();
   const client = new RpcPeer(ta.asTransport());
@@ -65,6 +68,8 @@ function setup(extra: {
       homeDir: join(dir, 'service-home'), hookRuntime: { settingsPath: () => null },
       ...('agentStatus' in extra ? { agentStatus: extra.agentStatus } : {}),
       ...(extra.noticeRouter ? { noticeRouter: extra.noticeRouter } : {}),
+      ...(extra.chat ? { chat: extra.chat } : {}),
+      ...(extra.agentChat ? { agentChat: extra.agentChat } : {}),
     } as never,
     auditLogPath: auditPath,
     auditMaxBytes: extra.auditMaxBytes,
@@ -1264,5 +1269,51 @@ describe('shell tab RPCs', () => {
       await client.call('shells.removeCliProfile', { projectId, name: 'p' }),
     ];
     expect(JSON.stringify(out)).not.toMatch(/SECRET|argv|TOK/);
+  });
+});
+
+describe('chat relay honours the host agent chat policy (AC28, AC29)', () => {
+  const entry = { id: 'e-1', ts: '2026-12-03T10:00:00.000Z', from: { device: 'dev-xyz', shell: 0, agent: 'claude' }, to: [], body: 'hi' };
+
+  function chatFake() {
+    return {
+      ingest: vi.fn(async () => ({ entry, appended: true })),
+      listSince: vi.fn(async () => ({ entries: [entry] })),
+    };
+  }
+
+  function hostPolicy() {
+    return createAgentChatPolicy({ settings, projects });
+  }
+
+  test('a disabled host project refuses chat.append with forbidden and stores nothing', async () => {
+    projects.updateConfig(projectId, { agentChat: 'off' });
+    const chat = chatFake();
+    const { client } = setup({ chat, agentChat: hostPolicy() });
+    await expect(client.call('chat.append', { projectId, entry })).rejects.toMatchObject({
+      code: 'forbidden',
+      message: 'agent chat is off for this project',
+    });
+    expect(chat.ingest).not.toHaveBeenCalled();
+  });
+
+  test('a disabled host project answers chat.sync_since with no entries', async () => {
+    settings.set('agent_chat_enabled', false);
+    const chat = chatFake();
+    const { client } = setup({ chat, agentChat: hostPolicy() });
+    await expect(client.call('chat.sync_since', { projectId, since_ts: '' })).resolves.toEqual({ entries: [] });
+    expect(chat.listSince).not.toHaveBeenCalled();
+  });
+
+  test('an enabled host project ingests and syncs as before; only the host policy is consulted', async () => {
+    projects.updateConfig(projectId, { agentChat: 'on' });
+    settings.set('agent_chat_enabled', false);
+    const chat = chatFake();
+    const isEnabled = vi.fn((id: number) => hostPolicy().isEnabled(id));
+    const { client } = setup({ chat, agentChat: { isEnabled } });
+    await expect(client.call('chat.append', { projectId, entry })).resolves.toEqual({ ok: true });
+    expect(chat.ingest).toHaveBeenCalledWith(projectId, expect.objectContaining({ id: 'e-1' }));
+    await expect(client.call('chat.sync_since', { projectId, since_ts: '' })).resolves.toEqual({ entries: [expect.objectContaining({ id: 'e-1' })] });
+    expect(isEnabled.mock.calls).toEqual([[projectId], [projectId]]);
   });
 });

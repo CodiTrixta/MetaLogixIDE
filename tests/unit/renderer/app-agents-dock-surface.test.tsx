@@ -9,10 +9,12 @@ import type { Project } from '@shared/types';
 const project = (id: number): Project => ({
   id, rootId: 1, path: `/work/${id}`, name: `Project ${id}`, metaprojectProjectId: null,
   linkedChatChannelId: null, lastOpenedAt: null, pinned: false, hidden: false,
-  firstLaunchedAt: null, config: {},
-});
+  firstLaunchedAt: null, config: bridge.choices[id] === undefined ? {} : { agentChat: bridge.choices[id] },
+} as Project);
 const bridge = vi.hoisted(() => ({
   activity: true as boolean,
+  ide: undefined as unknown,
+  choices: {} as Record<number, unknown>,
   calls: [] as Array<{ channel: string; payload: unknown }>,
   listeners: new Map<string, Set<(payload: unknown) => void>>(),
   holdLocalOpen: null as Promise<{ project: Project }> | null,
@@ -33,9 +35,9 @@ vi.mock('@renderer/api', () => ({
       if (channel === 'metaproject:board-open') return new Promise(() => {});
       if (channel === 'metaproject:board-layout' || channel === 'metaproject:board-close') return { ok: true };
       if (channel === 'projects:open') return bridge.holdLocalOpen ?? { project: project(payload?.id ?? 1) };
-      if (channel === 'projects:list') return { projects: [project(1)] };
+      if (channel === 'projects:list') return { projects: [project(1), project(2)] };
       if (channel === 'shells:alive-list') return { shells: [{ projectId: 1, shellIndex: 0 }] };
-      if (channel === 'settings:get') return { value: payload?.key === 'activity_log_enabled' ? bridge.activity : undefined };
+      if (channel === 'settings:get') return { value: payload?.key === 'activity_log_enabled' ? bridge.activity : payload?.key === 'agent_chat_enabled' ? bridge.ide : undefined };
       if (channel === 'files:peek') return { found: true, projectId: 1, relPath: 'src/a.ts' };
       return {};
     },
@@ -77,7 +79,7 @@ vi.mock('@renderer/hooks/useExternalDragGuard', () => ({ useExternalDragGuard: (
 vi.mock('@renderer/components/FoldPane', () => ({ FoldPane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('@renderer/components/Sidebar', () => ({
   Sidebar: ({ onSelect }: { onSelect: (project: Project) => void }) =>
-    <aside><button onClick={() => onSelect(project(1))}>Select 1</button></aside>,
+    <aside><button onClick={() => onSelect(project(1))}>Select 1</button><button onClick={() => onSelect(project(2))}>Select 2</button></aside>,
 }));
 vi.mock('@renderer/components/StatusBar', () => ({ StatusBar: ({ onOpenPalette }: { onOpenPalette: () => void }) =>
   <button data-testid="status-bar-palette-hint" onClick={onOpenPalette}>Commands</button> }));
@@ -104,10 +106,10 @@ let root: Root | null = null;
 const flush = async (): Promise<void> => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
 /** Mounts App on the Shell tab with the Agents dock open, then selects project 1. */
-async function mount(): Promise<void> {
+async function mount(stored: Record<string, string> = { 'metaide.agentsDockOpen': 'true' }): Promise<void> {
   localStorage.clear();
   localStorage.setItem('metaide.mainTab', JSON.stringify('shell'));
-  localStorage.setItem('metaide.agentsDockOpen', 'true');
+  for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
   container = document.createElement('div');
   document.body.append(container);
   const mountedRoot = createRoot(container);
@@ -122,6 +124,8 @@ beforeEach(() => {
   bridge.calls = [];
   bridge.listeners.clear();
   bridge.holdLocalOpen = null;
+  bridge.ide = undefined;
+  bridge.choices = {};
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('crypto', { randomUUID: () => '0856d88e-bbed-4f3e-8157-b9d3a4b34eea' });
@@ -184,5 +188,116 @@ describe('Agents dock surface', () => {
     expect(dock).toEqual(expect.arrayContaining(['shrink', 'min-w-[240px]']));
     expect(main).toContain('min-w-[360px]');
     expect(main).not.toContain('min-w-0');
+  });
+});
+
+describe('Agents dock while agent chat is off (AC11-AC13)', () => {
+  const dock = (): Element | null => document.querySelector('[data-testid="agents-dock"]');
+  const agentsButton = (): Element | null => document.querySelector('[data-testid="ab-agents"]');
+  const stored = (): string | null => localStorage.getItem('metaide.agentsDockOpen');
+  const press = async (key: string, shiftKey = false): Promise<void> => {
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: true, shiftKey, bubbles: true })); });
+    await flush();
+  };
+  const emit = async (channel: string, payload: unknown): Promise<void> => {
+    await act(async () => { bridge.listeners.get(channel)?.forEach((fn) => fn(payload)); });
+    await flush();
+    await flush();
+  };
+  const select = async (label: string): Promise<void> => {
+    await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent === label)!.click(); });
+    await flush();
+    await flush();
+  };
+
+  it('control: with agent chat on, the button and dock show and mod+j closes the dock', async () => {
+    await mount();
+    expect(agentsButton()).not.toBeNull();
+    expect(dock()).not.toBeNull();
+    await press('j');
+    expect(dock()).toBeNull();
+    expect(stored()).toBe('false');
+  });
+
+  it.each([
+    ['the project choice is off', () => { bridge.choices[1] = 'off'; }],
+    ['the IDE setting is off', () => { bridge.ide = false; }],
+  ])('renders no dock and no Agents button when %s, though agentsDockOpen is stored true', async (_name, arrange) => {
+    arrange();
+    await mount();
+    expect(dock()).toBeNull();
+    expect(agentsButton()).toBeNull();
+    expect(stored()).toBe('true');
+  });
+
+  it('a project choice of on beats an IDE setting of off', async () => {
+    bridge.ide = false;
+    bridge.choices[1] = 'on';
+    await mount();
+    expect(dock()).not.toBeNull();
+    expect(agentsButton()).not.toBeNull();
+  });
+
+  it('mod+j does nothing and leaves the stored value alone', async () => {
+    bridge.choices[1] = 'off';
+    await mount();
+    await press('j');
+    expect(dock()).toBeNull();
+    expect(stored()).toBe('true');
+  });
+
+  it('mod+shift+a does not open the dock or write the stored value', async () => {
+    bridge.choices[1] = 'off';
+    await mount({ 'metaide.agentsDockOpen': 'false' });
+    await press('a', true);
+    expect(dock()).toBeNull();
+    expect(stored()).toBe('false');
+  });
+
+  it('a stored activeView of agents may open the stored preference but renders no dock', async () => {
+    bridge.choices[1] = 'off';
+    await mount({ 'metaide.activeView': JSON.stringify('agents') });
+    expect(dock()).toBeNull();
+    expect(agentsButton()).toBeNull();
+  });
+
+  it('shows the button and an open dock again on an enabled project, per the stored value (AC13)', async () => {
+    bridge.choices[1] = 'off';
+    await mount();
+    expect(dock()).toBeNull();
+    await select('Select 2');
+    expect(agentsButton()).not.toBeNull();
+    expect(dock()).not.toBeNull();
+    expect(stored()).toBe('true');
+    await select('Select 1');
+    expect(dock()).toBeNull();
+    expect(agentsButton()).toBeNull();
+  });
+
+  it('keeps the dock closed on an enabled project when the stored value is false (AC13)', async () => {
+    await mount({ 'metaide.agentsDockOpen': 'false' });
+    expect(agentsButton()).not.toBeNull();
+    expect(dock()).toBeNull();
+  });
+
+  it('closes the dock when projects:changed reports only a changed agent chat choice (AC11)', async () => {
+    await mount();
+    expect(dock()).not.toBeNull();
+    bridge.choices[1] = 'off';
+    await emit('projects:changed', { kind: 'updated', projectId: 1 });
+    expect(dock()).toBeNull();
+    expect(agentsButton()).toBeNull();
+    expect(stored()).toBe('true');
+  });
+
+  it('closes the dock when the IDE setting flips to off, and reopens it when back on', async () => {
+    await mount();
+    bridge.ide = false;
+    await emit('settings:changed', { key: 'agent_chat_enabled' });
+    expect(dock()).toBeNull();
+    expect(agentsButton()).toBeNull();
+    bridge.ide = true;
+    await emit('settings:changed', { key: 'agent_chat_enabled' });
+    expect(dock()).not.toBeNull();
   });
 });

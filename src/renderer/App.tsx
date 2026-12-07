@@ -31,12 +31,14 @@ import { CommandPalette } from './components/CommandPalette';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { FeedbackDialog } from './components/FeedbackDialog';
 import { MetaprojectBindPrompt } from './components/MetaprojectBindPrompt';
+import { LegacyBlockPrompt } from './components/LegacyBlockPrompt';
 import type { PaletteRequest, PaletteSeed } from './command-palette-contract';
 import { buildPaletteCommands } from './palette-commands';
 import { paletteKeyAction } from './palette-keys';
 import { appShortcutAction } from './app-keys';
 import type { AppShortcutAction } from './shortcut-contract';
 import { SHORTCUT_COPY } from './shortcut-copy';
+import { useAgentChatEnabled } from './hooks/useAgentChatEnabled';
 import { useShortcutPlatform } from './shortcut-platform';
 import { routeTerminalKey, terminalTabAction } from './terminal-keys';
 import { GHOSTTY_HOST_SELECTOR } from '@shared/terminal-engine';
@@ -255,13 +257,16 @@ function MainApp() {
     false,
     (v): v is boolean => typeof v === 'boolean',
   );
+  const agentChatOn = useAgentChatEnabled(selected);
+  const agentChatOnRef = useRef(agentChatOn);
+  agentChatOnRef.current = agentChatOn;
   // Only a pointer toggle slides the dock; shortcuts and the start-up migration switch it in one step.
   const [agentsDockSource, setAgentsDockSource] = useState<DockToggleSource>('migration');
   const toggleAgentsDock = useCallback((source: DockToggleSource, open?: boolean) => {
     setAgentsDockSource(source);
     setAgentsDockOpen((v) => open ?? !v);
   }, [setAgentsDockOpen]);
-  const agentsDockFold = useAgentsDockFold({ setting: agentsDockOpen, context: selected !== null && !remotePane, source: agentsDockSource });
+  const agentsDockFold = useAgentsDockFold({ setting: agentsDockOpen, context: selected !== null && !remotePane && agentChatOn, source: agentsDockSource });
   // Bumped by ⇧⌘A to focus the dock's composer without a mouse click; the
   // dock also auto-opens if it was closed when the shortcut fired.
   const [agentsComposerFocusTick, setAgentsComposerFocusTick] = useState(0);
@@ -678,7 +683,8 @@ function MainApp() {
         const materialChange =
           defaultCliNow !== defaultCliBefore
           || fresh.name !== cur.name
-          || fresh.path !== cur.path;
+          || fresh.path !== cur.path
+          || (fresh.config.agentChat ?? null) !== (cur.config.agentChat ?? null);
         if (materialChange) setSelected(fresh);              // (2)
       } catch { /* fine — next user action will refresh */ }
     });
@@ -811,8 +817,9 @@ function MainApp() {
         openNewTerminalRef.current(false, tabMotionRef.current?.launchResult());
       },
       'new-terminal-window': () => openNewTerminalRef.current(true),
-      'toggle-agents-dock': () => toggleAgentsDock('shortcut'),
+      'toggle-agents-dock': () => { if (agentChatOnRef.current) toggleAgentsDock('shortcut'); },
       'focus-agents-composer': () => {
+        if (!agentChatOnRef.current) return;
         toggleAgentsDock('shortcut', true);
         setAgentsComposerFocusTick((t) => t + 1);
       },
@@ -1127,9 +1134,10 @@ function MainApp() {
         <ActivityBar
           active={activeView}
           agentsOpen={agentsDockOpen}
+          agentsHidden={!agentChatOn}
           onSelect={(v) => {
             if (v === 'agents') {
-              toggleAgentsDock('pointer');
+              if (agentChatOn) toggleAgentsDock('pointer');
               return;
             }
             const next = sidebarOpen && activeView === v && v !== 'projects' ? 'projects' : v;
@@ -1228,6 +1236,7 @@ function MainApp() {
         </AnimatePresence>
         <div className="workspace-row flex flex-1 min-w-0 min-h-0" data-testid={AGENTS_DOCK_TESTIDS.row}>
         <div className="workspace-header-container flex flex-1 flex-col min-h-0 min-w-[360px] overflow-hidden" data-testid="main-column">
+            <LegacyBlockPrompt />
             {!remotePane && !boardVisible && (
               <MetaprojectBindPrompt
                 projectId={localWorkspaceProject?.id ?? null}
@@ -1419,7 +1428,7 @@ function MainApp() {
             )}
           </AnimatePresence>
         </div>
-        {selected && !remotePane && (
+        {agentChatOn && selected && !remotePane && (
           <AnimatePresence initial={false} custom={agentsDockFold.custom}>
             {agentsDockOpen && (
               <FoldPane

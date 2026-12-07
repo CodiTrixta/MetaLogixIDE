@@ -1,4 +1,5 @@
 import type { AgentHarness } from './agent-harness';
+import type { AgentChatChoice } from './agent-chat';
 import type { ClaudePermissionMode } from './claude-permission-mode';
 import type { ChromeFrostLevel, TerminalFrostMode, VibrancyMaterial } from './frosted-glass';
 import type { TerminalEngine } from './terminal-engine';
@@ -67,6 +68,12 @@ export interface ProjectConfig {
    * Written by the main process when an agent shell spawns.
    */
   resumableAgents?: AgentHarness[];
+  /**
+   * This project's agent chat choice. 'on' / 'off' override the IDE-wide
+   * `agent_chat_enabled` in both directions; null / unset means "Use IDE
+   * setting". Write via `projects:set-agent-chat` only.
+   */
+  agentChat?: AgentChatChoice | null;
 }
 
 export interface Project {
@@ -161,11 +168,10 @@ export type SettingsMap = {
    * `shells:set-nickname` only.
    */
   'shell_nicknames':               Record<string, string>;
-  /**
-   * Inject a one-time nudge into a supported CLI's shell the first time
-   * metaIDE writes the chat-bus stanza into its project memory file. Off
-   * silences the nudge; the stanza is still written so a fresh shell
-   * picks it up on its own.
-   */
-  'chat_auto_onboard':             boolean;
+  /** Project paths whose owners chose Keep on the old `# metaide-chat-bus` block offer; never asked again. */
+  'agent_bus_legacy_declined':     string[];
+  /** Start local plain zsh/bash shells with metaIDE's startup files so hand-typed agents get the bus tools. No UI. */
+  'agent_bus_shell_integration':   boolean;
+  /** IDE-wide agent chat switch (default on). A project's `config.agentChat` overrides it; see shared/agent-chat.ts. */
+  'agent_chat_enabled':            boolean;
 };
