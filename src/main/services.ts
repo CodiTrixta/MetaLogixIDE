@@ -7,6 +7,8 @@ import { ShellsRepo } from './repos/shells-repo';
 import { SettingsRepo } from './repos/settings-repo';
 import { PromptsRepo } from './repos/prompts-repo';
 import { PtyManager } from './pty/manager';
+import type { EvictionChoice, EvictionPrompt } from './pty/make-room';
+import { showEvictionDialog } from './pty/eviction-dialog';
 import { RootWatcher } from './domain/watcher';
 import { applyClaudePermissionMode } from './domain/claude-permission-mode';
 import { CLAUDE_PERMISSION_MODE_ENV, isClaudePermissionMode } from '@shared/claude-permission-mode';
@@ -104,6 +106,8 @@ export interface Services {
   credentialStore: CredentialStore | null;
   /** Dependencies of the Git panel's Worktrees section: git runners, repos, and the one size pool. */
   worktrees: WorktreeDeps;
+  /** Asks before a live session is closed to stay under `keep_alive_cap`. Tests stub it; absent means "never close anything". */
+  confirmEviction?: (info: EvictionPrompt, event?: unknown) => Promise<EvictionChoice>;
 }
 
 /**
@@ -218,6 +222,7 @@ export function buildServices(opts: { dbPath?: string; migrationsDir?: string; h
     homeDir: home, migrationsDir,
     credentialStore: null, agentChat,
     worktrees: buildWorktreeDeps(db, projects, roots, ptyManager),
+    confirmEviction: showEvictionDialog,
   };
   busHandle = () => services.agentBus ?? null;
   return services;

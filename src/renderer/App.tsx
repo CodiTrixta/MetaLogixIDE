@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
+import { isLaunchCancelled } from '@shared/launch-cancelled';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import { Sidebar } from './components/Sidebar';
 import { UnloadSessionDialog } from './components/UnloadSessionDialog';
@@ -590,6 +591,7 @@ function MainApp() {
           toast(`New terminal in ${p.name}`, { kind: 'info' });
         } else activate?.(shellIndex);
       } catch (err) {
+        if (isLaunchCancelled(err)) return;
         toast('Failed to open terminal', { kind: 'error', detail: String(err).replace(/^Error:\s*/, '') });
       }
     })();
@@ -906,6 +908,7 @@ function MainApp() {
       selectedIt = true;
       await api.invoke('shells:launch', { projectId: project.id, reuseLive: true });
     } catch (e) {
+      if (isLaunchCancelled(e)) return false;
       // Only surface the toast when the failure is for the current pick —
       // otherwise a stale evictee-failure would confuse the user.
       if (selectionRequestRef.current === requestId) {
@@ -1046,6 +1049,7 @@ function MainApp() {
         toast(`${profileName} in ${selected.name}`, { kind: 'info' });
       } else activate?.(shellIndex);
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast(`Failed to launch ${profileName}`, { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     }
   }
@@ -1074,6 +1078,7 @@ function MainApp() {
         toast(`${name || argv[0]} in ${selected.name}`, { kind: 'info' });
       } else activate?.(shellIndex);
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Failed to launch CLI', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     }
   }
@@ -1110,6 +1115,7 @@ function MainApp() {
       setRightShellIndex(shellIndex);
       setSplitRatio(SPLIT_RATIO_DEFAULT);
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Failed to open split', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     }
   }
