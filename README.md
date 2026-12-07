@@ -89,7 +89,7 @@ globals and are shadowed by per-user project profiles.
 
 ## Development
 
-Use Node.js 24 and pnpm 11. The install step downloads Electron and prepares its native modules.
+Use Node.js 24 and pnpm 12. The install step downloads Electron and prepares its native modules.
 
 ```bash
 pnpm install            # one-time
