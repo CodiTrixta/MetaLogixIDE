@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isLaunchCancelled } from '@shared/launch-cancelled';
 import { rootHueVar } from '@renderer/root-hue';
 import { useRoots } from '@renderer/hooks/useRoots';
 import { useProjects } from '@renderer/hooks/useProjects';
@@ -403,6 +404,7 @@ function ProjectRow({
       await api.invoke('shells:launch', { projectId: project.id, forceFirst: true });
       toast('Started fresh Claude session', { kind: 'success', timeoutMs: 1500 });
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Fresh start failed', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     }
   }

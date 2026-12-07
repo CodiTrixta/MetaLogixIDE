@@ -1410,6 +1410,7 @@ function envRig(opts: { homeDir?: string } = {}) {
   const b = projects.upsert(root.id, pathB, 'beta');
   const ptyManager = fakePtyManager();
   const listMise = vi.fn<MiseLister>(async () => ({ kind: 'ok', stdout: '[]' }));
+  const confirmEviction = vi.fn(async (): Promise<'evict' | 'over-cap' | 'cancel'> => 'over-cap');
   const events: string[] = [];
   const ipc = fakeIpcMain();
   const services = {
@@ -1418,6 +1419,7 @@ function envRig(opts: { homeDir?: string } = {}) {
     shells,
     ptyManager,
     listMise,
+    confirmEviction,
     homeDir: opts.homeDir ?? '/home/u',
   } as unknown as Parameters<typeof registerIpc>[1];
   registerIpc(ipc as unknown as IpcMain, services, ((channel: string) => {
@@ -1435,6 +1437,7 @@ function envRig(opts: { homeDir?: string } = {}) {
     shells,
     ptyManager,
     listMise,
+    confirmEviction,
     events,
     call,
     spawned,
@@ -2272,13 +2275,36 @@ describe('tasks:discover and tasks:run with mise tasks', () => {
     expect(await rig.call('tasks:run', { projectId: rig.a.id, taskId: 'mise:a' })).toEqual({ shellIndex: 1 });
   });
 
-  it('tasks:run mise: evicts the least recently used shell of another project at the cap, like other tasks (AC8)', async () => {
+  it('tasks:run mise: evicts the least recently used shell of another project at the cap once the user agrees (AC8)', async () => {
+    const rig = miseRig(miseTasks('a'));
+    rig.settings.set('keep_alive_cap', 1);
+    rig.confirmEviction.mockResolvedValueOnce('evict');
+    rig.shells.upsert({ projectId: rig.b.id, shellIndex: 0, model: null, launchArgv: ['zsh'], startedAt: OLD, lastActiveAt: OLD, pinned: false });
+    await rig.call('tasks:run', { projectId: rig.a.id, taskId: 'mise:a' });
+    expect(rig.confirmEviction).toHaveBeenCalledTimes(1);
+    expect(rig.ptyManager.kill).toHaveBeenCalledWith(rig.b.id, 0);
+    expect(rig.shells.list().map((r) => r.projectId)).toEqual([rig.a.id]);
+  });
+
+  it('tasks:run mise: closes nothing and does not spawn when the user cancels at the cap', async () => {
+    const rig = miseRig(miseTasks('a'));
+    rig.settings.set('keep_alive_cap', 1);
+    rig.confirmEviction.mockResolvedValueOnce('cancel');
+    rig.shells.upsert({ projectId: rig.b.id, shellIndex: 0, model: null, launchArgv: ['zsh'], startedAt: OLD, lastActiveAt: OLD, pinned: false });
+    await expect(rig.call('tasks:run', { projectId: rig.a.id, taskId: 'mise:a' })).rejects.toThrow('launch-cancelled');
+    expect(rig.ptyManager.kill).not.toHaveBeenCalled();
+    expect(rig.ptyManager.spawn).not.toHaveBeenCalled();
+    expect(rig.shells.list().map((r) => r.projectId)).toEqual([rig.b.id]);
+  });
+
+  it('tasks:run mise: opens over the cap without closing anything when the user says open anyway', async () => {
     const rig = miseRig(miseTasks('a'));
     rig.settings.set('keep_alive_cap', 1);
     rig.shells.upsert({ projectId: rig.b.id, shellIndex: 0, model: null, launchArgv: ['zsh'], startedAt: OLD, lastActiveAt: OLD, pinned: false });
     await rig.call('tasks:run', { projectId: rig.a.id, taskId: 'mise:a' });
-    expect(rig.ptyManager.kill).toHaveBeenCalledWith(rig.b.id, 0);
-    expect(rig.shells.list().map((r) => r.projectId)).toEqual([rig.a.id]);
+    expect(rig.ptyManager.kill).not.toHaveBeenCalled();
+    expect(rig.ptyManager.spawn).toHaveBeenCalledTimes(1);
+    expect(rig.shells.list()).toHaveLength(2);
   });
 
   it('tasks:run mise: refuses when every shell is pinned at the cap, like other tasks (AC8)', async () => {

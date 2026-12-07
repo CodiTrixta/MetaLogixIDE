@@ -20,7 +20,7 @@ import { parseProjectEnv, parseAppEnv } from '@shared/project-env';
 import type { Project, ProjectConfig, SettingsMap } from '@shared/types';
 import type { TasksDiscovery } from '@shared/tasks-contract';
 import { defaultShellArgv, defaultShellBin } from '@main/domain/shell';
-import { chooseEvictee } from '@main/pty/keep-alive';
+import { makeRoomForShell } from '@main/pty/make-room';
 import { ProcessSampler } from '@main/pty/process-stats';
 import { shellLaunchName } from '@shared/shell-launch-name';
 import { applyClaudePermissionMode } from '@main/domain/claude-permission-mode';
@@ -208,27 +208,14 @@ async function waitForPairCode(s: Services): Promise<{ code: string; expiresAt: 
  * `firstLaunchedAt` nulled out for forceFirst), so this function makes no
  * decisions about which variant to launch — it only acts on it.
  */
-async function doShellsLaunch(s: Services, project: Project): Promise<{ shellIndex: number }> {
+async function doShellsLaunch(s: Services, project: Project, event?: Electron.IpcMainInvokeEvent): Promise<{ shellIndex: number }> {
   const projectId = project.id;
   // Idempotent: clicking an already-open project (or a tab the sidebar
   // thinks might not be alive) used to re-enter here and throw "already
   // spawned". Just return the index — the renderer re-attaches the stream.
   if (s.ptyManager.isAlive(projectId, 0)) return { shellIndex: 0 };
   assertProjectPathExists(project);
-  const cap = s.settings.get('keep_alive_cap');
-  const alive = s.shells.list();
-  if (alive.length >= cap) {
-    // Pass `inRunningGroupChat` so a Claude tab that is a member of a running
-    // group chat is never evicted — that would break the round it is
-    // participating in (group-chats design §7.5).
-    const decision = chooseEvictee(alive, cap, projectId, new Date(), inRunningGroupChat(s));
-    if (decision.evictee) {
-      await s.ptyManager.kill(decision.evictee.projectId, decision.evictee.shellIndex);
-      s.shells.remove(decision.evictee.projectId, decision.evictee.shellIndex);
-    } else if (decision.reason === 'all-pinned') {
-      throw new Error('all shells are pinned — unpin one or raise cap');
-    }
-  }
+  await makeRoomForShell(s, projectId, { isProtected: inRunningGroupChat(s), event });
 
   const launchOptions = { resumeBlocked: (harness: AgentHarness) => harnessBusy(s, projectId, harness, 0) };
   let launch = resolveLaunch(project, s.settings, s.homeDir, process.env, launchOptions);
@@ -622,7 +609,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
   'projects:update-config':async (s, { id, config }) => ({ project: s.projects.updateConfig(id, validatedConfigPatch(config)) }),
   'projects:recents':      async (s, { limit }) => ({ projects: s.projects.listRecents(limit ?? 10) }),
 
-  'shells:launch': async (s, { projectId, forceFirst, reuseLive }) => {
+  'shells:launch': async (s, { projectId, forceFirst, reuseLive }, event) => {
     // Defence in depth behind the renderer's blocking modal: never spawn
     // Claude in Manual mode (the local, un-rewritten default) before the
     // user has made an explicit permission-mode choice.
@@ -644,9 +631,9 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     // below is synchronous, but the `spawn` it fronts is awaited, so a
     // second IPC arriving in that gap used to trip "already spawned: N:0"
     // from the PTY manager's single-entry guard.
-    return SHELLS_LAUNCH_COALESCER.run(launchKey(projectId, 0), () => doShellsLaunch(s, project));
+    return SHELLS_LAUNCH_COALESCER.run(launchKey(projectId, 0), () => doShellsLaunch(s, project, event));
   },
-  'shells:launch-plain': async (s, { projectId }) => {
+  'shells:launch-plain': async (s, { projectId }, event) => {
     const project = s.projects.get(projectId);
     if (!project) throw new Error(`no project ${projectId}`);
     assertProjectPathExists(project);
@@ -654,17 +641,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     let idx = 1;
     while (used.has(idx)) idx++;
     // Respect the alive cap the same way the primary launch does.
-    const cap = s.settings.get('keep_alive_cap');
-    const alive = s.shells.list();
-    if (alive.length >= cap) {
-      const decision = chooseEvictee(alive, cap, projectId, new Date(), inRunningGroupChat(s));
-      if (decision.evictee) {
-        await s.ptyManager.kill(decision.evictee.projectId, decision.evictee.shellIndex);
-        s.shells.remove(decision.evictee.projectId, decision.evictee.shellIndex);
-      } else if (decision.reason === 'all-pinned') {
-        throw new Error('all shells are pinned — unpin one or raise cap');
-      }
-    }
+    await makeRoomForShell(s, projectId, { isProtected: inRunningGroupChat(s), event });
     const launch = {
       argv: defaultShellArgv(),
       cwd: project.path,
@@ -677,7 +654,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     s.shells.upsert({ projectId, shellIndex: idx, model: null, launchArgv: launch.argv, startedAt: nowIso, lastActiveAt: nowIso, pinned: false });
     return { shellIndex: idx };
   },
-  'shells:launch-cli': async (s, { projectId, profileName, argv, env, save }) => {
+  'shells:launch-cli': async (s, { projectId, profileName, argv, env, save }, event) => {
     const project = s.projects.get(projectId);
     if (!project) throw new Error(`no project ${projectId}`);
     assertProjectPathExists(project);
@@ -710,17 +687,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     const used = new Set(s.shells.list().filter(r => r.projectId === projectId).map(r => r.shellIndex));
     let idx = 0;
     while (used.has(idx)) idx++;
-    const cap = s.settings.get('keep_alive_cap');
-    const alive = s.shells.list();
-    if (alive.length >= cap) {
-      const decision = chooseEvictee(alive, cap, projectId, new Date(), inRunningGroupChat(s));
-      if (decision.evictee) {
-        await s.ptyManager.kill(decision.evictee.projectId, decision.evictee.shellIndex);
-        s.shells.remove(decision.evictee.projectId, decision.evictee.shellIndex);
-      } else if (decision.reason === 'all-pinned') {
-        throw new Error('all shells are pinned — unpin one or raise cap');
-      }
-    }
+    await makeRoomForShell(s, projectId, { isProtected: inRunningGroupChat(s), event });
     // A saved profile continues its harness's last session here; a one-off inline command starts fresh.
     const launchArgv = argv && argv.length > 0
       ? resolvedArgv
@@ -1471,7 +1438,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     if (!p) throw new Error(`no project ${projectId}`);
     return discoverProjectTasks(s, p);
   },
-  'tasks:run': async (s, { projectId, taskId }) => {
+  'tasks:run': async (s, { projectId, taskId }, event) => {
     const p = s.projects.get(projectId);
     if (!p) throw new Error(`no project ${projectId}`);
     const task = (await discoverProjectTasks(s, p)).tasks.find(t => t.id === taskId);
@@ -1480,17 +1447,7 @@ export const handlers: { [C in Exclude<CoreChannel, 'shells:snapshot' | 'setting
     const used = new Set(s.shells.list().filter(r => r.projectId === projectId).map(r => r.shellIndex));
     let idx = 0;
     while (used.has(idx)) idx++;
-    const cap = s.settings.get('keep_alive_cap');
-    const alive = s.shells.list();
-    if (alive.length >= cap) {
-      const decision = chooseEvictee(alive, cap, projectId, new Date(), inRunningGroupChat(s));
-      if (decision.evictee) {
-        await s.ptyManager.kill(decision.evictee.projectId, decision.evictee.shellIndex);
-        s.shells.remove(decision.evictee.projectId, decision.evictee.shellIndex);
-      } else if (decision.reason === 'all-pinned') {
-        throw new Error('all shells are pinned — unpin one or raise cap');
-      }
-    }
+    await makeRoomForShell(s, projectId, { isProtected: inRunningGroupChat(s), event });
     const launch = {
       argv: task.command,
       cwd: p.path,

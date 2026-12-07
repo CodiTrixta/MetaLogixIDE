@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { isLaunchCancelled } from '@shared/launch-cancelled';
 import { Terminal, type IBufferCellPosition, type IDisposable, type ITheme, type ILinkProvider } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -901,6 +902,7 @@ export function ShellTab({
       await api.invoke('shells:launch', { projectId });
       setExitInfo(null);
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Re-launch failed', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     } finally {
       setRelaunching(false);
@@ -917,6 +919,7 @@ export function ShellTab({
       try { await api.invoke('shells:kill', { projectId, shellIndex }); } catch { /* fine */ }
       await api.invoke('shells:launch', { projectId, forceFirst: true });
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Fresh session failed', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     } finally {
       setRelaunching(false);
@@ -940,6 +943,7 @@ export function ShellTab({
       setSessionCorrupted(false);
       await api.invoke('shells:launch', { projectId });
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Repair failed', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     } finally {
       setRelaunching(false);
@@ -962,6 +966,7 @@ export function ShellTab({
         await api.invoke('shells:launch', { projectId });
       }
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Re-launch failed', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     } finally {
       setRelaunching(false);

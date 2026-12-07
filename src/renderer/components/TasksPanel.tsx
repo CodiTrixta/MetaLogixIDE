@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isLaunchCancelled } from '@shared/launch-cancelled';
 import { api } from '@renderer/api';
 import { toast } from '@renderer/hooks/useToasts';
 import { TASK_SOURCES, TASKS_COPY, type TaskDef, type TaskNotice } from '@shared/tasks-contract';
@@ -55,6 +56,7 @@ export function TasksPanel({ projectId, onLaunched }: Props) {
       toast(`Running ${task.name}`, { kind: 'success', timeoutMs: 1200 });
       onLaunched(shellIndex);
     } catch (e) {
+      if (isLaunchCancelled(e)) return;
       toast('Failed to run', { kind: 'error', detail: String(e).replace(/^Error:\s*/, '') });
     } finally { setRunning(null); }
   }
