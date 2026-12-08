@@ -129,7 +129,8 @@ export class ClaudeNotifier {
       const startedAt = turn?.startedAt ?? null;
       const duration = startedAt === null ? null : (this.deps.now ?? Date.now)() - startedAt;
       if (turn) { turn.startedAt = null; turn.tool = null; }
-      return { kind, headline: (() => { const d = finishedHeadline(duration); return d === null ? '' : `· ${d}`; })(), body: FINISHED_BODY };
+      const took = finishedHeadline(duration);
+      return { kind, headline: took === null ? '' : `· ${took}`, body: FINISHED_BODY };
     }
     return null;
   }
