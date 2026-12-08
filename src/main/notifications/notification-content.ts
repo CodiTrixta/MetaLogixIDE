@@ -53,9 +53,9 @@ export function needsInputHeadline(notificationType: string | null): string {
   return 'Claude needs your input';
 }
 
-/** Title headline for a finished turn, with its duration when known. */
-export function finishedHeadline(durationMs: number | null): string {
-  return durationMs === null ? 'Claude finished' : `Claude finished · ${formatDuration(durationMs)}`;
+/** Title tail for a finished turn: its duration when known, else null (the title is just the place). */
+export function finishedHeadline(durationMs: number | null): string | null {
+  return durationMs === null ? null : formatDuration(durationMs);
 }
 
 /** The last path segments of a file path, so long absolute paths stay readable. */

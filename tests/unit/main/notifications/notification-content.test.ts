@@ -19,8 +19,8 @@ describe('notification wording', () => {
     expect(needsInputHeadline('permission_prompt')).toBe('Claude needs permission');
     expect(needsInputHeadline('elicitation_dialog')).toBe('Claude has a question');
     expect(needsInputHeadline('agent_needs_input')).toBe('Claude needs your input');
-    expect(finishedHeadline(null)).toBe('Claude finished');
-    expect(finishedHeadline(252_000)).toBe('Claude finished · 4m 12s');
+    expect(finishedHeadline(null)).toBeNull();
+    expect(finishedHeadline(252_000)).toBe('4m 12s');
   });
 
   it.each([
