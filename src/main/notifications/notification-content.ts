@@ -21,10 +21,19 @@ export interface ShellTab {
   count: number;
   /** The tab's label, e.g. "Claude" or "Terminal". */
   label: string;
+  /** Claude's name for the session in this tab (e.g. "Fix PR conflicts"), when known. */
+  sessionName?: string | null;
 }
 
-/** "RoadCover" for a project's only tab, "RoadCover (tab 2)" when several are open. */
+const MAX_SESSION_NAME_CHARS = 60;
+
+/**
+ * "RoadCover (Fix PR conflicts)" when the tab's session name is known, otherwise "RoadCover" for a
+ * project's only tab and "RoadCover (tab 2)" when several are open.
+ */
 export function noticePlace(projectName: string, tab: ShellTab | null): string {
+  const name = tab?.sessionName ? oneLine(tab.sessionName, MAX_SESSION_NAME_CHARS) : '';
+  if (name) return `${projectName} (${name})`;
   return tab && tab.count > 1 ? `${projectName} (tab ${tab.position})` : projectName;
 }
 
