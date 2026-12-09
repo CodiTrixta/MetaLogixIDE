@@ -48,6 +48,7 @@ import { PromptLibrary } from './components/PromptLibrary';
 import { ScrollbackSearch } from './components/ScrollbackSearch';
 import { TasksPanel } from './components/TasksPanel';
 import { ToastStack } from './components/ToastStack';
+import { MissedNoticesHost } from './components/MissedNoticesPanel';
 import { PermissionModeDialog } from './components/PermissionModeDialog';
 import { ProjectEnvTab } from './components/ProjectEnvTab';
 import { DiffTab } from './components/DiffTab';
@@ -1527,6 +1528,7 @@ function MainApp() {
         onClose={() => setPaletteRequest(null)}
       />
       <ToastStack />
+      <MissedNoticesHost />
       <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <FeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       <ProjectSearch
