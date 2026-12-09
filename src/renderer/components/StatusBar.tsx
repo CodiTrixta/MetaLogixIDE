@@ -14,7 +14,6 @@ import { RUNTIME_SHORTCUT_PLATFORM, useShortcutPlatform } from '@renderer/shortc
 import type { KeepAwakeControls } from '@renderer/hooks/useKeepAwake';
 import { KeepAwakeChip } from './KeepAwakeChip';
 import { MetaprojectChip } from './MetaprojectChip';
-import { MissedBell } from './MissedNoticesPanel';
 import { XIcon } from './shell-icons';
 import { ICON_SIZE } from './icon-size';
 import { Tooltip } from './Tooltip';
@@ -116,7 +115,6 @@ export function StatusBar({ project, aliveCount, onOpenPalette, keepAwake, activ
         </span>
       )}
       <span className="ml-auto min-w-0 overflow-hidden flex items-center gap-3 opacity-70 whitespace-nowrap">
-        <MissedBell />
         {onReportFeedback && (
           <button
             type="button"

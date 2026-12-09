@@ -48,7 +48,7 @@ import { PromptLibrary } from './components/PromptLibrary';
 import { ScrollbackSearch } from './components/ScrollbackSearch';
 import { TasksPanel } from './components/TasksPanel';
 import { ToastStack } from './components/ToastStack';
-import { MissedNoticesHost } from './components/MissedNoticesPanel';
+import { MissedBell, MissedNoticesHost } from './components/MissedNoticesPanel';
 import { PermissionModeDialog } from './components/PermissionModeDialog';
 import { ProjectEnvTab } from './components/ProjectEnvTab';
 import { DiffTab } from './components/DiffTab';
@@ -1279,6 +1279,7 @@ function MainApp() {
                 />
               )}
               <div className="workspace-project-actions flex min-w-0 flex-wrap items-center justify-end gap-2 pr-2">
+                <MissedBell />
                 {selected && (
                   <>
                     {/*

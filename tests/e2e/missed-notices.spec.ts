@@ -111,7 +111,14 @@ test.describe('While you were away', () => {
       if (process.platform === 'win32') {
         await expect.poll(() => taskbarCalls(app)).toContain('overlay:img:3 missed notices');
       }
-      await win.getByTestId('status-bar').screenshot({ path: join(SHOT_DIR, 'status-bar-bell-count.png') });
+      // The toolbar still holds the bell at a narrow window width.
+      await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(900, 700); });
+      await expect.poll(async () => {
+        const box = await bell.boundingBox();
+        return !!box && box.x >= 0 && box.x + box.width <= 900;
+      }).toBe(true);
+      await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1400, 900); });
+      await win.locator('.workspace-project-actions').screenshot({ path: join(SHOT_DIR, 'toolbar-bell-count.png') });
 
       // The tab for the second proja shell carries the unseen marker; the viewed tab does not.
       const tab = win.locator(`[data-shell-index="${second.shellIndex}"]`).first();
@@ -133,7 +140,7 @@ test.describe('While you were away', () => {
       await expect(rows.first()).toContainText(/just now|min ago/);
       await expect(rows.filter({ hasText: 'projb' })).toHaveAttribute('data-kind', 'needs-input');
       await expect(rows.filter({ hasText: 'projc' })).toHaveAttribute('data-kind', 'finished');
-      await win.screenshot({ path: join(SHOT_DIR, 'panel-open.png') });
+      await win.screenshot({ path: join(SHOT_DIR, 'panel-open-top.png') });
 
       // Clicking a row goes to that shell and clears its entry.
       await rows.filter({ hasText: 'projb' }).getByRole('button', { name: /Open shell/ }).click();

@@ -39,7 +39,7 @@ export function MissedBell(): React.JSX.Element | null {
   const notices = useMissedNotices();
   const open = useMissedPanelOpen();
   if (notices.length === 0) return null;
-  const label = `${notices.length} missed notice${notices.length === 1 ? '' : 's'} while you were away`;
+  const label = `${notices.length} missed notification${notices.length === 1 ? '' : 's'}`;
   return (
     <button
       type="button"
@@ -49,12 +49,12 @@ export function MissedBell(): React.JSX.Element | null {
       title={label}
       data-testid={MISSED_TEST_IDS.bell}
       data-count={notices.length}
-      className="relative flex items-center gap-1 text-[--hue-yellow] hover:text-[--text] pressable"
+      className="no-drag relative flex w-7 h-7 items-center justify-center rounded text-[--hue-yellow] hover:text-[--text] hover:bg-[--panel-strong]"
     >
       <BellIcon />
       <span
         data-testid={MISSED_TEST_IDS.badge}
-        className="min-w-[14px] h-[14px] px-1 rounded-full bg-[--accent] text-[9px] leading-[14px] text-center font-semibold text-[--accent-contrast,white]"
+        className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[--accent] text-[9px] leading-[14px] text-center font-semibold text-[--accent-contrast,white]"
       >
         {badgeText(notices.length)}
       </span>
@@ -126,7 +126,7 @@ export function MissedNoticesPanel(): React.JSX.Element | null {
       aria-label="While you were away"
       data-testid={MISSED_TEST_IDS.panel}
       data-overlay
-      className="fixed bottom-10 right-4 w-[400px] max-h-[420px] flex flex-col rounded-md border border-[--border] bg-[--panel-strong] shadow-xl backdrop-blur-md text-xs overflow-hidden"
+      className="fixed top-12 right-4 w-[400px] max-h-[420px] flex flex-col rounded-md border border-[--border] bg-[--panel-strong] shadow-xl backdrop-blur-md text-xs overflow-hidden"
       style={{ zIndex: TOAST_Z }}
     >
       <div className="px-3 py-2 border-b border-[--border] flex items-center gap-2">
